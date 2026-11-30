@@ -28,6 +28,8 @@ go mod tidy
 
 # The examples' PDFs are still the old ones: comparing fresh renders with them shows what the new versions change.
 echo "== Examples with the new versions"
+# The new pins need their assets first, or the package does not even compile.
+go run ./tools/fetch -target "$(go env GOOS)/$(go env GOARCH)"
 changed=false
 if ! go test -count=1 -run TestExamples ./cmd/setdown; then
     changed=true

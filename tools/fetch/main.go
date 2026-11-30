@@ -730,7 +730,12 @@ func goLicenses(root, goLicenseFile string) ([]goLicense, error) {
 		// Distribution packages may install the license elsewhere: Arch's go, for one, as
 		// /usr/share/licenses/go/LICENSE.
 		if _, err := os.Stat(goLicenseFile); err != nil {
-			return nil, fmt.Errorf("Go's license is not at %s; give its path with -go-license", goLicenseFile)
+			const arch = "/usr/share/licenses/go/LICENSE"
+			if _, err2 := os.Stat(arch); err2 != nil {
+				return nil, fmt.Errorf("Go's license is not at %s or %s; give its path with -go-license",
+					goLicenseFile, arch)
+			}
+			goLicenseFile = arch
 		}
 	} else if _, err := os.Stat(goLicenseFile); err != nil {
 		return nil, fmt.Errorf("-go-license: %w", err)
