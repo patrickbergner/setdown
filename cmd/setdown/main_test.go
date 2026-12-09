@@ -264,8 +264,11 @@ func TestTemplateWith(t *testing.T) {
 			t.Errorf("%q does not come before the style code", rule)
 		}
 	}
-	if !strings.Contains(after, "keep-with-next(body)") || !strings.Contains(after, "#if title != none") {
-		t.Error("the title and the body do not come after the style code")
+	for _, part := range []string{"keep-with-next(body)", "#if letter == none and title != none",
+		"#if letter != none { letter-head }"} {
+		if !strings.Contains(after, part) {
+			t.Errorf("%q, of the title, a letter's first page or the body, does not come after the style code", part)
+		}
 	}
 }
 

@@ -177,6 +177,12 @@ func readConfig(file string, required bool) (l layer, found bool, err error) {
 // set takes one key of a config file. Paths are relative to the file's directory, and ~ stands for the home
 // directory, as it would in a shell; a background of none stays none.
 func (l *layer) set(key string, v *yaml.Node, dir string) error {
+	switch key {
+	case "title", "author", "date",
+		// A letter takes all it says from its own front matter, so that the Markdown file is complete in itself.
+		"letter", "to", "from", "email", "phone", "place", "return-address", "closing":
+		return fmt.Errorf("%s belongs into a document's front matter, not into the config file", key)
+	}
 	var values []string
 	list := false
 	switch {
@@ -236,8 +242,6 @@ func (l *layer) set(key string, v *yaml.Node, dir string) error {
 			l.bullets = values
 			return nil
 		}
-	case "title", "author", "date":
-		return fmt.Errorf("%s belongs into a document's front matter, not into the config file", key)
 	}
 	keys := []string{}
 	for _, s := range l.o.settings() {

@@ -13,6 +13,13 @@ import (
 // convertText converts Markdown with the given options and returns the text of each page of the PDF.
 func convertText(t *testing.T, markdown string, args ...string) [][]string {
 	t.Helper()
+	return convertPDF(t, markdown, args...).text
+}
+
+// convertPDF converts Markdown with the given options and returns what the PDF holds. It fails the test if the
+// conversion fails or Typst warns.
+func convertPDF(t *testing.T, markdown string, args ...string) pdfProps {
+	t.Helper()
 	work := sandbox(t)
 	in := filepath.Join(work, "doc.md")
 	if err := os.WriteFile(in, []byte(markdown), 0o644); err != nil {
@@ -29,7 +36,7 @@ func convertText(t *testing.T, markdown string, args ...string) [][]string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return p.text
+	return p
 }
 
 // markers returns the runs of text that are list markers, in order.

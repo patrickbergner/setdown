@@ -89,7 +89,10 @@ Options with a value also take the form --option=value. Settings can also come
 from YAML front matter (title, author, date, lang, font: sans, mono-font, scale,
 paper, landscape: true, margin, first-margin-top, highlight: true, bullet,
 numbering, heading-numbering, toc: true, page-numbers); options on the command
-line win. Defaults of your own go into a config file with the same keys (and
+line win. letter: din-lang in the front matter makes a letter for a DIN lang
+window envelope, with to (the recipient), from, email, phone, place, date,
+title (the subject), closing and return-address, all from the front matter.
+Defaults of your own go into a config file with the same keys (and
 font-path, style, background, first-background, pdf-level, quiet: true),
 %CONFIG%,
 or into the environment variable SETDOWN_OPTIONS, as options such as

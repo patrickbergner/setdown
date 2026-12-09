@@ -39,7 +39,20 @@ type pdfProps struct {
 	tops          []float64          // per page, top's distance for that page alone, +Inf for a page without text
 	drawn         [][]drawnXObject   // per page, the XObjects its content draws
 	coloredOn     []bool             // per page, as colored
+	placed        [][]placedRun      // per page, each text-showing operator with where it starts
+	segments      [][]segment        // per page, the straight lines of its paths
 }
+
+// A placedRun is the text of one text-showing operator and where it is set.
+type placedRun struct {
+	text string
+	x, y float64 // the start of its baseline, in pt from the page's left and top edges
+	size float64 // in pt
+	font string  // as in pdfProps.fonts
+}
+
+// A segment is a straight line of a path, from one end to the other, in pt from the page's left and top edges.
+type segment struct{ x0, y0, x1, y1 float64 }
 
 // A drawnXObject is an image or form XObject as a page draws it.
 type drawnXObject struct {
@@ -123,6 +136,7 @@ func readPDF(file string) (pdfProps, error) {
 			return p, fmt.Errorf("page %d: %w", p.pages, err)
 		}
 		text.runs, text.height, text.pageTop, text.drawn, text.pageColored = nil, height, math.Inf(1), nil, false
+		text.placed, text.segments = nil, nil
 		text.xobjects = pageXObjects(objects, page)
 		if contents := reContents.FindSubmatch(page.dict); contents != nil {
 			for _, ref := range reRef.FindAllSubmatch(contents[1], -1) {
@@ -139,6 +153,8 @@ func readPDF(file string) (pdfProps, error) {
 		p.tops = append(p.tops, text.pageTop)
 		p.drawn = append(p.drawn, text.drawn)
 		p.coloredOn = append(p.coloredOn, text.pageColored)
+		p.placed = append(p.placed, text.placed)
+		p.segments = append(p.segments, text.segments)
 	}
 	p.glyphs, p.missing, p.left, p.top, p.colored = text.glyphs, text.missing, text.left, text.top, text.colored
 	p.bodySize = mostUsed(text.bySize)
@@ -568,6 +584,8 @@ type textState struct {
 	runs        []string // the current page's text, one entry per text-showing operator
 	pageTop     float64  // as top, for the current page
 	pageColored bool     // as colored, for the current page
+	placed      []placedRun
+	segments    []segment
 
 	objects  map[int]pdfObject
 	xobjects map[string]int // the current page's XObjects by name
@@ -598,6 +616,11 @@ func (a matrix) times(b matrix) matrix {
 func (s *textState) run(content []byte, fonts map[string]pageFont) error {
 	ctm, text, size := identity, identity, 0.0
 	var stack []matrix
+	var point [2]float64 // a path's current point, in user space
+	onPage := func(x, y float64) (float64, float64) {
+		at := matrix{1, 0, 0, 1, x, y}.times(ctm)
+		return at[4], s.height - at[5]
+	}
 	var font pageFont
 	var operands []operand
 	return pdfTokens(content, func(kind byte, tok []byte, str []byte) error {
@@ -638,6 +661,14 @@ func (s *textState) run(content []byte, fonts map[string]pageFont) error {
 			ctm = matrix(last(6)).times(ctm)
 		case "BT":
 			text = identity
+		case "m":
+			point = [2]float64(last(2))
+		case "l":
+			to := [2]float64(last(2))
+			x0, y0 := onPage(point[0], point[1])
+			x1, y1 := onPage(to[0], to[1])
+			s.segments = append(s.segments, segment{x0, y0, x1, y1})
+			point = to
 		case "Tm":
 			text = matrix(last(6))
 		case "Tf":
@@ -671,6 +702,8 @@ func (s *textState) run(content []byte, fonts map[string]pageFont) error {
 				}
 			}
 			s.runs = append(s.runs, b.String())
+			start := text.times(ctm)
+			s.placed = append(s.placed, placedRun{b.String(), start[4], s.height - start[5], size, font.name})
 			s.glyphs += n
 			s.bySize[math.Round(size*100)/100] += n
 			if s.byFont[font.name] == nil {

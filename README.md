@@ -98,6 +98,8 @@ page-numbers: Page 1 of 5   # or 1, 1 of 5, 1-5, none; the default is 1 / 5
 ---
 ```
 
+A letter has keys of its own; see [Letters](#letters).
+
 Without front matter, the PDF metadata title is the file name and no title is rendered. In the tagged PDF levels
 (`a3b`, `ua1`), the title is the document's level 1 heading for screen readers, so the document's own headings fit
 below it from `##` on. It does not appear in a table of contents or the PDF's bookmarks.
@@ -161,12 +163,13 @@ and `--no-quiet` turn off what a default turned on.
 | [09-text-and-links](examples/09-text-and-links/text-and-links.md) ([PDF](examples/09-text-and-links/text-and-links.pdf)) | emphasis, sub- and superscript, smart punctuation, line breaks, footnotes, links within and out of the document, block quotes, rules, text only other programs show |
 | [10-german](examples/10-german/german.md) ([PDF](examples/10-german/german.pdf)) | German hyphenation and quotation marks, § and its abbreviations, the Swiss variant |
 | [11-raw-typst](examples/11-raw-typst/raw-typst.md) ([PDF](examples/11-raw-typst/raw-typst.pdf)) | Typst code in comments: page breaks, alignment, color, a box, columns |
-| [12-letter](examples/12-letter/letter.md) ([PDF](examples/12-letter/letter.pdf)) | a letter on US Letter paper with 1 inch margins: address lines, an invoice table |
+| [12-paper-letter](examples/12-paper-letter/paper-letter.md) ([PDF](examples/12-paper-letter/paper-letter.pdf)) | a letter on US Letter paper with 1 inch margins: address lines, an invoice table |
 | [13-fonts-and-style](examples/13-fonts-and-style/fonts-and-style.md) ([PDF](examples/13-fonts-and-style/fonts-and-style.pdf)) | font families by name from the front matter, `--font-path`, and a style file ([style.typ](examples/13-fonts-and-style/style.typ)) with colored headings and a header with a logo and a front matter key of its own |
 | [14-emoji](examples/14-emoji/emoji.md) ([PDF](examples/14-emoji/emoji.pdf)) | emoji in text, headings, lists, tables and code, joined emoji, skin tones, flags and keycaps, symbols that stay text, emoji in colored text |
 | [15-backgrounds](examples/15-backgrounds/backgrounds.md) ([PDF](examples/15-backgrounds/backgrounds.pdf)) | a letterhead on the first page ([letterhead.pdf](examples/15-backgrounds/letterhead.pdf), made from [letterhead.typ](examples/15-backgrounds/letterhead.typ)) and a band on the others ([page.svg](examples/15-backgrounds/page.svg)), `first-margin-top` below the letterhead |
 | [16-pdf-a3b](examples/16-pdf-a3b/pdf-a3b.md) ([PDF](examples/16-pdf-a3b/pdf-a3b.pdf)) | a Factur-X/ZUGFeRD e-invoice (`--invoice`): PDF/A-3b with the invoice attached as XML |
 | [17-pdf-ua1](examples/17-pdf-ua1/pdf-ua1.md) ([PDF](examples/17-pdf-ua1/pdf-ua1.pdf)) | a PDF/UA-1 document (`--pdf-level ua1`): what the tags hold, headings in order, alternative text, table headers |
+| [18-letter-din-lang](examples/18-letter-din-lang/letter-din-lang.md) ([PDF](examples/18-letter-din-lang/letter-din-lang.pdf)) | a German letter for a DIN lang window envelope (`letter: din-lang`) |
 
 ## Markdown
 
@@ -319,6 +322,62 @@ setdown --first-background letterhead.pdf --background page.svg --first-margin-t
   your own avoids the conversion.
 - In a tagged PDF, a background is an artifact: screen readers skip it, and PDF/UA asks no alternative text for it.
 - `--style` code can still set a background of its own with `#set page(background: …)`, which wins.
+
+## Letters
+
+`letter: din-lang` in the front matter makes the document a letter for a DIN lang window envelope (110 × 220 mm,
+with a 90 × 45 mm window 20 mm from the left and 15 mm from the bottom, as DIN 680 places it), printed on A4 and
+folded into equal thirds:
+
+```yaml
+---
+letter: din-lang
+lang: de
+from: [Erika Mustermann, Heidestraße 17, 51147 Köln]
+email: erika.mustermann@example.org
+phone: 0221 4710 123
+place: Köln
+date: 9. Dezember 2026
+to: [Setzerei Beispiel GmbH, Herrn Max Mustermann, Am Bleisatz 3, 12345 Musterstadt]
+title: Ihre Lieferung vom 2. Dezember
+closing: Mit freundlichen Grüßen
+---
+
+Sehr geehrter Herr Mustermann,
+
+…
+```
+
+| Key | |
+|---|---|
+| `to` | the recipient's address, in the envelope's window, in bold; required |
+| `from` | the sender's name and address, at the top left; joined by • into the return address above the recipient's |
+| `email`, `phone` | at the top right, the phone number below the email |
+| `place`, `date` | the date line at the right, `Köln, 9. Dezember 2026`; `place` alone shows nothing |
+| `title` | the subject, in bold above the salutation |
+| `closing` | the closing formula after the text, then room for a signature and the sender's name |
+| `return-address` | the line above the recipient's address instead of `from`'s; `none` for none |
+
+An address is a list or a string with a line per line. All keys but `to` are optional, and all of them come from
+the front matter alone, not from options or [user defaults](#user-defaults), so a letter's Markdown file says all the
+letter says.
+
+- **The window:** folded, the letter can slide 11 mm up and down in the envelope and 10 mm sideways. The return
+  address and the recipient's address are centered in the window with the letter at rest at the bottom of the
+  envelope.
+- An address that does not fit is an error: up to 7 lines fit at the default size, 5 at `scale: 1.4`. A line of the
+  recipient's must fit the window's width (78 mm at the default margin); a return address too long for it is set
+  smaller, down to 6 pt.
+- The date line sits 9 mm above the first fold, below the address and far to the right of the window; the subject,
+  or else the salutation, begins 9 mm below the fold. Neither moves with the address.
+- A mark at the left edge shows the first fold, a third of the page down.
+- A letter is set at 10 pt, with margins of 20 mm at the top and bottom and 22 mm at the sides. `scale`, `margin`,
+  `font` and the other settings work as for any document; what the envelope fixes stays where it is. The left
+  margin must be at least 20 mm, where the window begins, and the paper A4, upright.
+- `first-margin-top` and `toc` do not apply to a letter, and its pages after the first are plain pages.
+- In the tagged PDF levels, the subject is the level 1 heading; the fold mark and the rule under the return address
+  are artifacts.
+- Without `letter`, the template ignores these keys, so a [style](#fonts-and-style) can use them for its own purposes.
 
 ## E-invoices
 

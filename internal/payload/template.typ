@@ -3,6 +3,7 @@
 // defaults, a JSON object, holds the user's defaults for the same keys (config file, SETDOWN_OPTIONS), which the front matter wins over.
 // setdown puts a --style file in place of the line that marks its place, after the template's rules.
 // It puts the --background and --first-background files in place of another such line, before the page's set rule.
+// A letter (letter: din-lang) takes its keys from the front matter alone; no input carries them.
 
 #import "@preview/cmarker:0.1.10"
 
@@ -77,6 +78,55 @@
 #let user-defaults = json(bytes(sys.inputs.at("defaults", default: "{}")))
 #let setting(key, default) = sys.inputs.at(key, default: meta.at(key, default: user-defaults.at(key, default: default)))
 
+// A letter: the front matter names its form under letter and holds all the letter says, so that the Markdown file
+// is complete in itself; none of it comes from options or the user's defaults. din-lang is a letter for a DIN lang
+// window envelope (see letter-head). Addresses are a list, or one string with a line per line. Without letter, the
+// other keys mean nothing to the template and stay free for a style, so they are read only for a letter.
+#let letter-forms = ("din-lang",)
+#let letter = {
+    let v = meta.at("letter", default: none)
+    if v == none or v == false { none } else {
+        assert(type(v) == str and v in letter-forms, message: "letter must be din-lang, for a DIN lang window "
+            + "envelope, got " + repr(v))
+        v
+    }
+}
+#let letter-value(key, v) = {
+    assert(type(v) in (str, int, float), message: key + " must be text, got " + repr(v))
+    str(v).trim()
+}
+#let letter-lines(key) = {
+    let v = meta.at(key, default: none)
+    let lines = if v == none or v == false { () } else if type(v) == array { v } else {
+        letter-value(key, v).split("\n")
+    }
+    lines = lines.map(l => letter-value(key, l)).filter(l => l != "")
+    if lines.len() == 0 or lines == ("none",) { none } else { lines }
+}
+#let letter-text(key) = {
+    let v = meta.at(key, default: none)
+    if v == none or v == false { none } else {
+        let s = letter-value(key, v)
+        if lower(s) in ("none", "") { none } else { s }
+    }
+}
+#let letter-to = if letter != none { letter-lines("to") }
+#assert(letter == none or letter-to != none, message: "letter: din-lang needs to, the recipient's address")
+#let (sender, sender-email, sender-phone, sender-place, closing, return-address) = if letter == none {
+    (none,) * 6
+} else {
+    let sender = letter-lines("from")
+    (
+        sender,
+        letter-text("email"),
+        letter-text("phone"),
+        letter-text("place"),
+        letter-text("closing"),
+        // By default, the sender's lines in one, as the envelope's window shows them above the recipient's.
+        if "return-address" in meta { letter-text("return-address") } else if sender != none { sender.join(" • ") },
+    )
+}
+
 #let parse-scale(value) = {
     let factor = if type(value) == str {
         let v = value.trim()
@@ -129,7 +179,8 @@
 #let date = meta.at("date", default: none)
 #let authors = if author == none { () } else if type(author) == array { author.map(str) } else { (str(author),) }
 
-#let page-margin = parse-margin(setting("margin", "20mm"))
+// A letter has margins of its own, unless a setting gives others.
+#let page-margin = parse-margin(setting("margin", if letter != none { "20mm 22mm" } else { "20mm" }))
 // The first page's top margin, which Typst cannot set for one page alone: the body begins with space to make up the
 // difference to the other pages' top margin.
 #let first-margin-top = {
@@ -173,7 +224,13 @@
     out + format.slice(first.end, second.start) + str(pages) + format.slice(second.end)
 }
 
-#set document(title: if title != none { str(title) } else { sys.inputs.name }, author: authors)
+// A letter's author is its sender, unless the front matter names one.
+#set document(title: if title != none { str(title) } else { sys.inputs.name }, author: if (
+    authors.len() == 0 and sender != none
+) { (sender.first(),) } else { authors })
+#assert(letter == none or (
+    lower(str(setting("paper", "a4"))) == "a4" and not parse-bool("landscape", setting("landscape", false))
+), message: "letter: din-lang is laid out for A4 paper, upright")
 #set page(
     paper: str(setting("paper", "a4")),
     flipped: parse-bool("landscape", setting("landscape", false)),
@@ -195,7 +252,8 @@
         }
     },
 )
-#let body-size = base-size * parse-scale(setting("scale", 1))
+// A letter is set at 10pt, the size common in letters.
+#let body-size = (if letter != none { 10pt } else { base-size }) * parse-scale(setting("scale", 1))
 #set text(font: (body-font, emoji-font), size: body-size, lang: lang, region: region)
 // Sequences that the covers above would split between fonts come from Noto Emoji as a whole: a keycap (1️⃣), whose
 // digit is no emoji of its own; a symbol that is text by default, asked by the emoji variation selector to look like
@@ -234,9 +292,13 @@
 // The front matter's title is a level 1 heading, for PDF/UA and screen readers, but keeps a look of its own. Typst
 // sets a heading's text larger and bold by itself, so the body size comes back first: the em of the size and of the
 // paragraph's spacing then mean what they did before the title was a heading.
+// In a letter, the title is the subject line, in bold at the body size.
 #let title-text(body) = {
     set text(size: body-size, weight: "regular")
-    par(justify: false, text(size: 1.8em, weight: "semibold", hyphenate: false, body))
+    // An if rather than a return, which would leave the set rule behind.
+    if letter != none { par(justify: false, text(weight: "bold", hyphenate: false, body)) } else {
+        par(justify: false, text(size: 1.8em, weight: "semibold", hyphenate: false, body))
+    }
 }
 #show heading: it => {
     if it.at("label", default: none) == <setdown-title> { return title-text(it.body) }
@@ -518,12 +580,121 @@
 // It can use what the template defines, such as meta (the front matter) and setting(key, default).
 // setdown: --style
 
+// A letter's first page is a form: what the envelope and the fold fix stays in place on the page, whatever the text's
+// size; the rest scales with the text, and the sides follow the margins.
+// A DIN lang envelope (DIN 680) is 110 × 220 mm, its window 90 × 45 mm, 20 mm from the left and 15 mm from the
+// bottom. The A4 page folded into equal thirds is 99 × 210 mm, so it can slide 11 mm up and down and 10 mm sideways:
+// the window shows the page from 39 to 84 mm below its top edge with the letter at the bottom of the envelope and from
+// 50 to 95 mm with it at the top, and from 10 to 100 or 20 to 110 mm from its left edge. What lies within 50 to 84 mm
+// and 20 to 100 mm shows wherever the letter is. window is that of the letter at rest, at the bottom of the envelope,
+// across what shows however it slides sideways; play is how far it can slide up.
+#let window = (top: 39mm, bottom: 84mm, left: 20mm, right: 100mm)
+#let play = 11mm
+#let fold = 99mm
+#let letter-head = context {
+    let em = text.size
+    let pitch = 1.35 * em
+    // The return address shrinks with the text but grows no larger than 8pt: the window does not grow with it.
+    let small = calc.min(0.8 * em, 8pt)
+    // Room left free at the window's edges, for folding by hand.
+    let spare = 1mm
+    // Lines with their first baseline at y from the page's top, a line every pitch: with both edges at the baseline,
+    // a line has no height, and the leading is the distance from one baseline to the next.
+    let lines-at(y, lines, alignment: left, size: em, weight: "regular") = place(
+        top + alignment,
+        dy: y - page-margin.top,
+        {
+            set text(size: size, weight: weight, top-edge: "baseline", bottom-edge: "baseline", hyphenate: false)
+            set par(justify: false, leading: pitch)
+            show underline: it => it.body
+            align(alignment, lines.join(linebreak()))
+        },
+    )
+    let cap(size) = measure(text(size: size, top-edge: "cap-height", bottom-edge: "baseline", "H")).height
+    let mm(length) = str(calc.round(length.mm(), digits: 1)) + "mm"
+
+    // A mark for the first fold; after it, the rest folds in half and needs none. Screen readers skip it.
+    place(top + left, dx: 7mm - page-margin.left, dy: fold - page-margin.top, pdf.artifact(line(
+        length: 3mm,
+        stroke: 0.5pt + luma(191),
+    )))
+
+    // The sender at the top, the first baseline 23.2 mm from the page's top edge: name and address on the left, above
+    // the window, which they must not reach; email and phone at the right margin, far to the right of it.
+    if sender != none {
+        assert(23.2mm + (sender.len() - 1) * pitch + 0.3 * em <= window.top, message: "from has more lines than fit "
+            + "above the envelope's window; use fewer lines or a smaller scale")
+        lines-at(23.2mm, sender)
+    }
+    let contact = ()
+    if sender-email != none { contact.push(link("mailto:" + sender-email, sender-email)) }
+    if sender-phone != none { contact.push(link("tel:" + sender-phone.replace(regex("[^+0-9]"), ""), sender-phone)) }
+    if contact.len() > 0 { lines-at(23.2mm, contact, alignment: right) }
+
+    // The window: the return address, a rule 0.6em below it, 1.5em of space and the recipient in bold. The block is
+    // centered in the window of the letter at rest, from the cap height of its first line to the baseline of its
+    // last, and moves down where the recipient's lines would leave the part of the window that shows wherever the
+    // letter slides: when the letter slides up, at most the return address goes out of sight. The rule ends at
+    // 100 mm, and so must every line; a return address too long for that is set smaller, down to 6pt.
+    assert(page-margin.left >= window.left, message: "letter: din-lang needs a left margin of at least 20mm, where "
+        + "the envelope's window begins, got " + mm(page-margin.left))
+    let width = window.right - page-margin.left
+    let return-size = if return-address != none {
+        let natural = measure(text(size: small, return-address)).width
+        let size = if natural <= width { small } else { calc.floor(small.pt() * width / natural * 10) / 10 * 1pt }
+        assert(size >= 6pt, message: "return-address must fit the envelope's window, " + mm(width) + " wide at this "
+            + "margin, at 6pt or more: " + repr(return-address))
+        size
+    }
+    for l in letter-to {
+        assert(measure(text(weight: "bold", l)).width <= width, message: "each line of to must fit the envelope's "
+            + "window, " + mm(width) + " wide at this margin: " + repr(l))
+    }
+    // From the top of the return address to the cap height of the recipient's first line, and from there to the
+    // baseline of the last.
+    let head = if return-address != none { cap(return-size) + 0.6 * em + 1.5 * em } else { 0pt }
+    let lines = cap(em) + (letter-to.len() - 1) * pitch
+    let always = window.top + play + spare
+    let bottom = window.bottom - spare
+    assert(lines <= bottom - always, message: "the recipient's address is " + mm(lines) + " tall, but only "
+        + mm(bottom - always) + " of the envelope's window show wherever the letter slides; use fewer lines in to "
+        + "or a smaller scale")
+    let above = calc.max((window.top + window.bottom - head - lines) / 2, always - head)
+    assert(above >= window.top + spare and above + head + lines <= bottom, message: "the return address and the "
+        + "recipient's address are " + mm(head + lines) + " tall, more than the envelope's window has room for; use "
+        + "fewer lines in to, a smaller scale or return-address: none")
+    if return-address != none {
+        lines-at(above + cap(return-size), (return-address,), size: return-size)
+        place(top + left, dy: above + cap(return-size) + 0.6 * em - page-margin.top, pdf.artifact(line(
+            length: width,
+            stroke: 0.5pt,
+        )))
+    }
+    lines-at(above + head + cap(em), letter-to, weight: "bold")
+
+    // The date 9 mm above the fold, at the right margin: below the address, and far to the right of the window.
+    if date != none {
+        lines-at(fold - 9mm, (if sender-place != none { sender-place + ", " + str(date) } else { str(date) },),
+            alignment: right)
+    }
+
+    // The subject, or else the salutation, with the top of its first line 9 mm below the fold, and so below 95 mm,
+    // which the window reaches with the letter at the top of the envelope. The salutation's baseline follows the
+    // subject's 3.77em (13.3 mm at 10pt) below.
+    v(fold + 9mm - page-margin.top, weak: false)
+    if title != none {
+        block(below: 3.77 * em - cap(em), [#heading(level: 1, outlined: false, bookmarked: false, numbering: none,
+            str(title))<setdown-title>])
+    }
+}
+#if letter != none { letter-head }
+
 // Weak spacing would vanish at the top of the page.
-#if first-margin-top != none and first-margin-top > page-margin.top {
+#if letter == none and first-margin-top != none and first-margin-top > page-margin.top {
     v(first-margin-top - page-margin.top, weak: false)
 }
 
-#if title != none {
+#if letter == none and title != none {
     block(below: 1.8em, {
         // Outside the outline, the bookmarks and the heading numbers; the template's heading rule draws it.
         [#heading(level: 1, outlined: false, bookmarked: false, numbering: none, str(title))<setdown-title>]
@@ -533,7 +704,7 @@
 }
 
 // Its title is a level 1 heading in the language of the document, outside the outline and the bookmarks.
-#if toc-depth != none {
+#if letter == none and toc-depth != none {
     block(below: 2em, outline(depth: toc-depth))
 }
 
@@ -545,4 +716,17 @@
     let x-height(it) = measure(text(top-edge: "bounds", bottom-edge: "baseline", it)).height
     show raw: set text(size: x-height[x] / x-height(raw("x")) * 1em)
     keep-with-next(body)
+}
+
+// The closing, with room for the signature above the sender's name: its baseline 2.95em (10.4 mm at 10pt) below the
+// last line, the name's 21.3 mm below it, whatever the size, since a signature does not scale. The two stay on one
+// page.
+#if letter != none and closing != none {
+    context {
+        let cap = measure(text(top-edge: "cap-height", bottom-edge: "baseline", "H")).height
+        block(breakable: false, above: 2.95 * text.size - cap, {
+            block(below: 21.3mm - cap, par(justify: false, closing))
+            if sender != none { par(justify: false, sender.first()) }
+        })
+    }
 }

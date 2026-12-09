@@ -65,6 +65,16 @@ SETTINGS
   -q, --quiet              no "wrote report.pdf" line when all goes well;
                            errors still show
 
+LETTERS
+  letter: din-lang in the front matter makes a letter for a DIN lang window
+  envelope, on A4 paper folded into thirds. Front matter config:
+    to: [Max Mustermann, Am Bleisatz 3, 12345 Musterstadt]   (required)
+    from: [Erika Mustermann, Heidestraße 17, 51147 Köln]
+    email, phone, place, date, title (the subject), closing (formula), and
+    return-address (from's lines by default; none for none)
+  The recipient's address shows through the window however the letter
+  slides in the envelope; at most the return address can slip out of sight.
+
 DEFAULTS
   Your own defaults go into a config file (see FILES) with the front
   matter's keys and font-path, style, background, first-background,

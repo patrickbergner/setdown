@@ -156,6 +156,7 @@ func TestDefaultsErrors(t *testing.T) {
 		{"lang: [de, en]\n", "", "line 1: lang takes one value, not a list"},
 		{"paper: a4\nfrobnicate: 1\n", "", "line 2: unknown key frobnicate; the config file takes font, mono-font,"},
 		{"title: My Notes\n", "", "line 1: title belongs into a document's front matter"},
+		{"lang: de\nfrom: [Erika Mustermann, Heidestraße 17]\n", "", "line 2: from belongs into a document's front matter"},
 		{"lang:\n", "", "line 1: lang needs a value"},
 		{"font-path: [a, b]\nbullet: []\n", "", "line 2: bullet needs a value"},
 		{"font-path: [a, ~]\n", "", "line 1: font-path: each item of the list needs a value"},
