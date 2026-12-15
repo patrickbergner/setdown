@@ -2,14 +2,15 @@
 #
 # Builds the release packages from what build.sh left in the repository root: one zip per platform that holds
 # setdown-<version>/ with the binary under its plain name (setdown or setdown.exe), LICENSE and readme.txt (from
-# dist/readme-<linux|macos|windows>.txt), and SHA256SUMS.txt over them. Run build.sh first; this script compiles nothing. With arguments, only those platforms:
+# dist/readme-<linux|macos|windows>.txt), and SHA256SUMS.txt over them. Run build.sh first; this
+# script builds none of the binaries. With arguments, only those platforms:
 #   ./dist/package.sh linux/amd64 darwin/arm64
 set -euo pipefail
 
 # Every path below is written from the repository root.
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-for tool in zip unzip sha256sum; do
+for tool in go unzip sha256sum; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         echo "error: $tool not found on PATH" >&2
         exit 1
@@ -30,7 +31,6 @@ ROOT="setdown-$VERSION"
 if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then
     SOURCE_DATE_EPOCH="$(git log -1 --format=%ct 2>/dev/null || date +%s)"
 fi
-export SOURCE_DATE_EPOCH TZ=UTC
 
 # GOOS/GOARCH, the binary build.sh made, its name in the package, and the readme for its system
 TARGETS=(
@@ -86,21 +86,18 @@ for spec in "${selected[@]}"; do
 
     dir="$STAGE/$platform/$ROOT"
     mkdir -p "$dir"
-    install -m 0755 "$binary" "$dir/$exe"
-    install -m 0644 LICENSE "$dir/LICENSE"
+    cp "$binary" "$dir/$exe"
+    cp LICENSE "$dir/LICENSE"
     # Windows packages get their readme.txt with CRLF line ends.
     if [ "$system" = windows ]; then
-        sed 's/$/\r/' "$DIST/readme-$system.txt" > "$dir/readme.txt"
+        sed 's/\r*$/\r/' "$DIST/readme-$system.txt" > "$dir/readme.txt"
     else
         cp "$DIST/readme-$system.txt" "$dir/readme.txt"
     fi
-    chmod 0644 "$dir/readme.txt"
 
-    find "$STAGE/$platform" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
-
-    # zip keeps the Unix permissions, so the binary stays executable; -X leaves out what would differ between runs.
+    # Not the zip program: it takes the executable bit from the disk, where Windows has none, and Git Bash lacks it.
     archive="$DIST/setdown-$VERSION-$platform.zip"
-    (cd "$STAGE/$platform" && zip -q -X "$OLDPWD/$archive" "$ROOT/" "$ROOT/$exe" "${CONTENTS[@]/#/$ROOT/}")
+    go run ./tools/zip -exec "$exe" -time "$SOURCE_DATE_EPOCH" "$archive" "$dir"
 
     # Read the archive back and check what is actually in it.
     actual="$(unzip -Z1 "$archive" | grep -v '/$' | LC_ALL=C sort)"
@@ -110,12 +107,10 @@ for spec in "${selected[@]}"; do
         diff <(printf '%s\n' "$expected") <(printf '%s\n' "$actual") >&2 || true
         exit 1
     fi
-    if [ "$exe" = setdown ]; then
-        mode="$(unzip -Z "$archive" "$ROOT/$exe" | awk '{ print $1 }')"
-        if [ "$mode" != "-rwxr-xr-x" ]; then
-            echo "error: $ROOT/$exe in $archive has mode $mode, not -rwxr-xr-x" >&2
-            exit 1
-        fi
+    mode="$(unzip -Z "$archive" "$ROOT/$exe" | awk '{ print $1 }')"
+    if [ "$mode" != "-rwxr-xr-x" ]; then
+        echo "error: $ROOT/$exe in $archive has mode $mode, not -rwxr-xr-x" >&2
+        exit 1
     fi
 
     echo "Packaged $archive"
