@@ -82,17 +82,33 @@ func TestTypstCrashed(t *testing.T) {
 	const accessViolation = 0xC0000005
 	cmd, stderr, out := startLongRun(t)
 	var typst uint32
-	for deadline := time.Now().Add(30 * time.Second); typst == 0; typst = typstOf(t, cmd.Process.Pid) {
+	deadline := time.Now().Add(30 * time.Second)
+	for ; typst == 0; typst = typstOf(t, cmd.Process.Pid) {
 		if time.Now().After(deadline) {
 			t.Fatalf("Typst did not start\n%s", stderr.String())
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	h, err := syscall.OpenProcess(syscall.PROCESS_TERMINATE, false, typst)
+	h, err := syscall.OpenProcess(syscall.PROCESS_TERMINATE|syscall.PROCESS_QUERY_INFORMATION, false, typst)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer syscall.CloseHandle(h)
+	// Windows lists a process while it still creates it, and ended then, it never started: setdown would report that. So
+	// wait until Typst has used some processor time.
+	for {
+		var created, exited, kernel, user syscall.Filetime
+		if err := syscall.GetProcessTimes(h, &created, &exited, &kernel, &user); err != nil {
+			t.Fatal(err)
+		}
+		if user.LowDateTime > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("Typst did not get going\n%s", stderr.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	if err := syscall.TerminateProcess(h, accessViolation); err != nil {
 		t.Fatal(err)
 	}
