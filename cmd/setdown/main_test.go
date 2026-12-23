@@ -132,6 +132,10 @@ func TestCheck(t *testing.T) {
 		{options{input: filepath.Join(dir, "missing.md")}, "no such file: "},
 		{options{input: dir}, "no such file: "},
 		{options{input: in, output: in}, "the output would overwrite the input"},
+		// setdown *.md hands over a second Markdown file as the output.
+		{options{input: in, output: filepath.Join(dir, "other.md")}, "the output's name must end in .pdf, got: "},
+		{options{input: in, output: filepath.Join(dir, "notes.png")}, "the output's name must end in .pdf"},
+		{options{input: in, output: filepath.Join(dir, "notes")}, "the output's name must end in .pdf"},
 		{options{input: in, scale: "90 %"}, "--scale must be a factor"},
 		{options{input: in, scale: "-1"}, "--scale must be a factor"},
 		{options{input: in, margin: "2"}, "--margin must be a length"},
@@ -171,6 +175,7 @@ func TestCheck(t *testing.T) {
 		{input: in, margin: "20mm"}, {input: in, margin: "1.5cm"}, {input: in, margin: "1in"}, {input: in, margin: "36pt"},
 		{input: in, margin: "30mm 20mm"}, {input: in, margin: "30mm  1in 2cm"}, {input: in, margin: "1mm 2mm 3mm 4.5pt"},
 		{input: in, pageNumbers: "1"}, {input: in, pageNumbers: "Seite 1 von 5"}, {input: in, pageNumbers: "None"},
+		{input: in, pageNumbers: "true"}, {input: in, output: filepath.Join(dir, "NOTES.PDF")},
 		{input: in, pdfLevel: "default"}, {input: in, pdfLevel: "a3b"}, {input: in, pdfLevel: "ua1"},
 		{input: in, fontPaths: []string{dir, dir}}, {input: in, toc: "true"}, {input: in, toc: "6"},
 		{input: in, toc: "No"}, {input: in, highlight: "yes"}, {input: in, landscape: "off"}, {input: in, quiet: "on"},
@@ -202,9 +207,9 @@ func TestTypstArgs(t *testing.T) {
 	got := typstArgs(o, "ROOT", "FONTS", "PACKAGES")
 	want := []string{
 		"compile", "--root", "ROOT", "--font-path", "FONTS", "--ignore-system-fonts", "--package-path", "PACKAGES",
-		"--input", "md=report.md", "--input", "name=report", "--input", "font=sans", "--input", "lang=de",
-		"--input", "highlight=false", "--input", "bullet=•", "--input", "numbering=1)", "--pdf-standard", "a-3b",
-		"-", "." + string(filepath.Separator) + "-report.pdf",
+		"--input", `md="report.md"`, "--input", "name=report", "--input", "tagged=true", "--input", "font=sans",
+		"--input", "lang=de", "--input", "highlight=false", "--input", "bullet=•", "--input", "numbering=1)",
+		"--pdf-standard", "a-3b", "--format", "pdf", "-", "-",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("typstArgs:\n got %q\nwant %q", got, want)
@@ -216,8 +221,8 @@ func TestTypstArgs(t *testing.T) {
 	got = typstArgs(o, "ROOT", "FONTS", "PACKAGES")
 	want = []string{
 		"compile", "--root", "ROOT", "--font-path", "FONTS", "--font-path", "my fonts", "--font-path", "more",
-		"--ignore-system-fonts", "--package-path", "PACKAGES", "--input", "md=report.md", "--input", "name=report",
-		"--input", "font=Inter", "--input", "mono-font=Iosevka", "--no-pdf-tags", "-", "report.pdf",
+		"--ignore-system-fonts", "--package-path", "PACKAGES", "--input", `md="report.md"`, "--input", "name=report",
+		"--input", "font=Inter", "--input", "mono-font=Iosevka", "--no-pdf-tags", "--format", "pdf", "-", "-",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("typstArgs with fonts:\n got %q\nwant %q", got, want)
@@ -230,10 +235,10 @@ func TestTypstArgs(t *testing.T) {
 	got = typstArgs(o, "ROOT", "FONTS", "PACKAGES")
 	want = []string{
 		"compile", "--root", "ROOT", "--font-path", "FONTS", "--ignore-system-fonts", "--package-path", "PACKAGES",
-		"--input", "md=r.md", "--input", "name=r", "--input", "landscape=true", "--input", "first-margin-top=60mm",
+		"--input", `md="r.md"`, "--input", "name=r", "--input", "landscape=true", "--input", "first-margin-top=60mm",
 		"--input", "heading-numbering=1.1",
 		"--input", "toc=2", "--input", "page-numbers=1", "--input", `defaults={"bullet":["•","◦"],"lang":"de"}`,
-		"--no-pdf-tags", "-", "r.pdf",
+		"--no-pdf-tags", "--format", "pdf", "-", "-",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("typstArgs with the new settings:\n got %q\nwant %q", got, want)
@@ -258,7 +263,7 @@ func TestTemplateWith(t *testing.T) {
 	}
 	// The rules that the style code should be able to override come before it, the body after it.
 	before, after, _ := strings.Cut(string(src), style)
-	for _, rule := range []string{"#set page(", "#set text(font: (body-font", "#show heading:",
+	for _, rule := range []string{"#set page(", "#set text(font: with-fallback(body-font", "#show heading:",
 		"#show raw: set text(font:"} {
 		if !strings.Contains(before, rule) {
 			t.Errorf("%q does not come before the style code", rule)
@@ -282,7 +287,6 @@ func TestFormatSize(t *testing.T) {
 }
 
 func TestReport(t *testing.T) {
-	dir := t.TempDir()
 	// The page count comes from pdfpack, or from the page tree when pdfpack could not read the PDF.
 	for _, tt := range []struct {
 		content string
@@ -294,14 +298,9 @@ func TestReport(t *testing.T) {
 		{"%PDF-1.7\nno page tree\n", 0, "(%d B)"},
 		{"%PDF-1.7\ncompressed\n", 12, "(12 pages, %d B)"},
 	} {
-		content, want := tt.content, tt.want
-		file := filepath.Join(dir, "out.pdf")
-		if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
 		var stderr bytes.Buffer
-		report(&stderr, file, tt.pages)
-		if line := "setdown: wrote " + file + " " + fmt.Sprintf(want, len(content)) + "\n"; stderr.String() != line {
+		report(&stderr, "out.pdf", []byte(tt.content), tt.pages)
+		if line := "setdown: wrote out.pdf " + fmt.Sprintf(tt.want, len(tt.content)) + "\n"; stderr.String() != line {
 			t.Errorf("report: %q, want %q", stderr.String(), line)
 		}
 	}
@@ -523,6 +522,116 @@ func TestConvertStyle(t *testing.T) {
 		if !strings.Contains(stderr.String(), want) {
 			t.Errorf("stderr lacks %q:\n%s", want, stderr.String())
 		}
+	}
+}
+
+// TestStyleOpenComment gives a style file whose last comment is not closed, which must not take the rest of the template
+// and so the document with it.
+func TestStyleOpenComment(t *testing.T) {
+	work := sandbox(t)
+	style := filepath.Join(work, "style.typ")
+	if err := os.WriteFile(style, []byte("#set text(fill: blue)\n/* #set page(paper: \"a5\")"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(work, "styled.pdf")
+	var stdout, stderr bytes.Buffer
+	if code, _ := run([]string{"--style", style, filepath.Join(work, "example.md"), out}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit %d\n%s", code, stderr.String())
+	}
+	got, err := readPDF(out)
+	if err != nil {
+		t.Fatalf("reading the PDF: %v", err)
+	}
+	checkPDF(t, got, pdfWant{3, a4Width, a4Height, "SourceSerif4", jbMono, 11, mm20, true})
+}
+
+// TestInput converts files whose name or content a program on Windows may have made: a name that starts with a space,
+// next to one without it, line ends of CR and LF, and a byte order mark in front of the front matter.
+func TestInput(t *testing.T) {
+	work := sandbox(t)
+	if err := os.WriteFile(filepath.Join(work, "notes.md"), []byte("The other file.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	in := filepath.Join(work, " notes.md")
+	const text = "\uFEFF---\r\ntitle: My Notes\r\npaper: a5\r\n---\r\n\r\nText.\r\n"
+	if err := os.WriteFile(in, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if code, sig := run([]string{in}, &stdout, &stderr); code != 0 || sig != nil {
+		t.Fatalf("exit %d, signal %v\n%s", code, sig, stderr.String())
+	}
+	p, err := readPDF(filepath.Join(work, " notes.pdf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := [][]string{{"My Notes", "Text."}}; !reflect.DeepEqual(p.text, want) || math.Abs(p.width-a5Width) > 0.5 {
+		t.Errorf("text %q on a page %.2f pt wide, want %q on A5", p.text, p.width, want)
+	}
+}
+
+// TestOutputLinked writes the PDF where a link points and leaves the link alone.
+func TestOutputLinked(t *testing.T) {
+	work := sandbox(t)
+	for name, link := range map[string]func(oldname, newname string) error{"hard link": os.Link,
+		"symbolic link": os.Symlink} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			target, out := filepath.Join(dir, "target.pdf"), filepath.Join(dir, "out.pdf")
+			if err := os.WriteFile(target, []byte("an older PDF"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := link(target, out); err != nil {
+				t.Skipf("no %s: %v", name, err) // Windows asks for a privilege for symbolic links
+			}
+			var stdout, stderr bytes.Buffer
+			if code, _ := run([]string{filepath.Join(work, "example.md"), out}, &stdout, &stderr); code != 0 {
+				t.Fatalf("exit %d\n%s", code, stderr.String())
+			}
+			// pdfpack's PDF, not Typst's.
+			if data, err := os.ReadFile(target); err != nil || !bytes.Contains(data, []byte("/Type/ObjStm")) {
+				t.Errorf("the link's target did not get the PDF: %d bytes, %v", len(data), err)
+			}
+			a, err1 := os.Stat(target)
+			b, err2 := os.Stat(out)
+			if err1 != nil || err2 != nil || !os.SameFile(a, b) {
+				t.Errorf("the link was replaced (%v, %v)", err1, err2)
+			}
+			if entries, _ := os.ReadDir(dir); len(entries) != 2 {
+				t.Errorf("left in the directory: %v", entries)
+			}
+		})
+	}
+}
+
+// TestMissingFonts names families that are not there: Typst warns, and the bundled ones take over, code in a
+// monospaced one.
+func TestMissingFonts(t *testing.T) {
+	work := sandbox(t)
+	out := filepath.Join(work, "fonts.pdf")
+	var stdout, stderr bytes.Buffer
+	args := []string{"--font", "No Such Serif", "--mono-font", "No Such Mono", filepath.Join(work, "example.md"), out}
+	code, _ := run(args, &stdout, &stderr)
+	if code != 0 || strings.Count(stderr.String(), "warning: unknown font family: no such ") != 2 {
+		t.Fatalf("exit %d, want 0 and a warning for each family\n%s", code, stderr.String())
+	}
+	got, err := readPDF(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkPDF(t, got, pdfWant{3, a4Width, a4Height, "SourceSerif4", jbMono, 11, mm20, false})
+}
+
+// TestEmptyKeys gives every front matter setting without a value, which counts as not given.
+func TestEmptyKeys(t *testing.T) {
+	var keys strings.Builder
+	for _, s := range (&options{}).settings() {
+		keys.WriteString(s.key + ":\n")
+	}
+	const body = "# One\n\nText with `code`.\n\n- a\n\n1. b\n\n<!--raw-typst #pagebreak()-->\n\nThe end.\n"
+	got, want := convertPDF(t, "---\n"+keys.String()+"---\n\n"+body), convertPDF(t, body)
+	if !reflect.DeepEqual(got.text, want.text) || !reflect.DeepEqual(got.placed, want.placed) || got.width != want.width {
+		t.Errorf("with empty keys: %v\n%q\nwithout: %v\n%q", got, got.text, want, want.text)
 	}
 }
 

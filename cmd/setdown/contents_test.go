@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -50,7 +51,9 @@ func TestTableOfContents(t *testing.T) {
 		{"none", "", nil, map[string]int{"Contents": 0, "Alpha": 1, "Beta": 1}},
 		{"front matter", "toc: true\n", nil, map[string]int{"Contents": 1, "Alpha": 2, "Beta": 2, "Gamma": 1, "Delta": 2}},
 		{"option", "", []string{"--toc"}, map[string]int{"Contents": 1, "Alpha": 2, "Beta": 2, "Gamma": 1}},
-		{"depth", "toc: 2\n", nil, map[string]int{"Contents": 1, "Alpha": 2, "Beta": 1, "Delta": 2}},
+		// A number counts the levels from that of the top headings, here ##.
+		{"depth", "toc: 2\n", nil, map[string]int{"Contents": 1, "Alpha": 2, "Beta": 2, "Gamma": 1, "Delta": 2}},
+		{"one level", "toc: 1\n", nil, map[string]int{"Contents": 1, "Alpha": 2, "Beta": 1, "Delta": 2}},
 		{"option depth", "toc: true\n", []string{"--toc=4"}, map[string]int{"Alpha": 2, "Beta": 2, "Gamma": 2}},
 		{"option off", "toc: true\n", []string{"--no-toc"}, map[string]int{"Contents": 0, "Alpha": 1}},
 		{"language", "toc: yes\nlang: de\n", nil, map[string]int{"Inhaltsverzeichnis": 1, "Alpha": 2}},
@@ -67,6 +70,38 @@ func TestTableOfContents(t *testing.T) {
 	}
 }
 
+// TestContentsFromLevel1 counts the levels of a document whose headings start at #.
+func TestContentsFromLevel1(t *testing.T) {
+	oneUp := strings.NewReplacer("%s", "toc: 2\n", "\n## ", "\n# ", "\n### ", "\n## ", "\n#### ", "\n### ")
+	text := allText(convertText(t, oneUp.Replace(contentsDoc)))
+	for word, n := range map[string]int{"Alpha": 2, "Beta": 2, "Gamma": 1, "Delta": 2} {
+		if got := strings.Count(text, word); got != n {
+			t.Errorf("%s shows %d times, want %d: %q", word, got, n, text)
+		}
+	}
+}
+
+// TestContentsEntries lists a heading with a footnote, whose note stays with the heading, and one with code, which is
+// as large in its entry as in the text.
+func TestContentsEntries(t *testing.T) {
+	p := convertPDF(t, "---\ntoc: true\n---\n\n# Noted[^1] heading\n\n# The `code` option\n\nText with `code`.\n\n"+
+		"[^1]: A note.\n")
+	text := allText(p.text)
+	if n := strings.Count(text, "A note."); n != 1 || strings.Count(text, "Noted heading") != 1 {
+		t.Errorf("the note shows %d times, want once, and the entry without its mark: %q", n, text)
+	}
+	var sizes []float64
+	for _, r := range p.placed[0] {
+		if r.text == "code" {
+			sizes = append(sizes, r.size)
+		}
+	}
+	// The entry, the heading, the text.
+	if len(sizes) != 3 || math.Abs(sizes[0]-sizes[2]) > 0.01 || sizes[1] <= sizes[0] {
+		t.Errorf("code in %.2f pt; want the entry's as large as the text's", sizes)
+	}
+}
+
 // TestHeadingNumbering numbers the headings from the document's top level on, here ##, in the text and in the table
 // of contents; the title stays unnumbered.
 func TestHeadingNumbering(t *testing.T) {
@@ -80,7 +115,9 @@ func TestHeadingNumbering(t *testing.T) {
 		{"front matter", "heading-numbering: \"1.1\"\n", nil,
 			[]string{"1", "Alpha", "1.1", "Beta", "1.1.1", "Gamma", "2", "Delta"}, []string{"0.", "1 Report"}},
 		{"a number in YAML", "heading-numbering: 1.1\n", nil, []string{"1.1", "Beta"}, []string{"0."}},
+		{"a whole number in YAML", "heading-numbering: 1\n", nil, []string{"1.", "Alpha", "1.1.", "Beta"}, []string{"11"}},
 		{"option", "", []string{"--heading-numbering", "I.a"}, []string{"I", "Alpha", "I.a", "Beta", "II", "Delta"}, nil},
+		{"option 1", "", []string{"--heading-numbering", "1"}, []string{"1.", "Alpha", "1.1.", "Beta"}, []string{"11"}},
 		{"option off", "heading-numbering: 1.1\n", []string{"--heading-numbering", "none"}, []string{"Alpha"},
 			[]string{"1.1"}},
 		{"in the contents", "toc: true\nheading-numbering: 1.\n", nil,

@@ -204,7 +204,7 @@ func (o *options) optionOf(b *background) string {
 // pdfToSVG is the template that turns the first page of a PDF into an SVG of the same size, for the PDF levels that
 // cannot embed a PDF. Transparent parts stay transparent.
 const pdfToSVG = `#set page(width: auto, height: auto, margin: 0pt, fill: none)
-#image("/" + sys.inputs.file, format: "pdf")
+#image("/" + json(bytes(sys.inputs.file)), format: "pdf")
 `
 
 // svgArgs returns the arguments of the Typst run that converts a PDF background to SVG, with the template on stdin
@@ -215,7 +215,7 @@ func svgArgs(file string) ([]string, error) {
 		return nil, err
 	}
 	return []string{"compile", "--root", filepath.Dir(abs), "--ignore-system-fonts", "--input",
-		"file=" + filepath.Base(abs), "--format", "svg", "-", "-"}, nil
+		"file=" + jsonString(filepath.Base(abs)), "--format", "svg", "-", "-"}, nil
 }
 
 // bom is the byte order mark that may start a UTF-8 file.

@@ -41,9 +41,13 @@ TARGETS=(
     "darwin/arm64  setdown-macos-arm64       setdown     macos"
 )
 
-# The three readmes differ in their first line and in INSTALL, FILES and UNINSTALL; the rest says the same, so a
-# change to it goes into all three.
-shared() { awk '/^[A-Z]+$/ { keep = ($0 != "INSTALL" && $0 != "FILES" && $0 != "UNINSTALL") } keep' "$1"; }
+# The three readmes differ in their first line and in INSTALL, FILES and UNINSTALL; the rest says the same, the
+# introduction in front of the first section included, so a change to it goes into all three.
+shared() {
+    awk 'NR == 1 { keep = 1; next }
+        /^[A-Z]+$/ { keep = ($0 != "INSTALL" && $0 != "FILES" && $0 != "UNINSTALL") }
+        keep' "$1"
+}
 for system in macos windows; do
     if ! diff <(shared "$DIST/readme-linux.txt") <(shared "$DIST/readme-$system.txt") >&2; then
         echo "error: dist/readme-$system.txt and dist/readme-linux.txt differ outside INSTALL, FILES and UNINSTALL" >&2
@@ -81,6 +85,11 @@ for spec in "${selected[@]}"; do
 
     if [ ! -f "$binary" ]; then
         echo "error: $binary is not here; run ./build.sh first" >&2
+        exit 1
+    fi
+    # build.sh stamps VERSION into the binary, so one from before VERSION changed names another version than its archive.
+    if [ VERSION -nt "$binary" ]; then
+        echo "error: $binary is older than VERSION; run ./build.sh again" >&2
         exit 1
     fi
 

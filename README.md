@@ -17,7 +17,7 @@ setdown report.md    # → report.pdf
 
 Each [release](https://github.com/patrickbergner/setdown/releases) has a zip file per platform.
 
-Unpack it and put the program in a directory on your PATH, such as `/usr/local/bin` or `~/.local/bin`:
+Unpack it and put the program in a directory on your PATH, such as `/usr/local/bin` or `~/.local/bin`.
 
 A package is about 30 MB, the program in it about 60 MB, most of that Typst and the fonts.
 The Linux programs are static and run on any distribution.
@@ -62,7 +62,7 @@ setdown --sans --scale 90% --margin 15mm report.md
 | `--page-numbers <format>` | `1 / 5` | the page numbers in the footer, by example: the first number is the page, an optional second one the number of pages, the rest stays as written: `1`, `1 of 5`, `1-5`, `Page 1 of 5`, or `none` |
 | `--numbering <pattern>` | `1.` | how numbered lists count, as a [Typst numbering pattern](https://typst.app/docs/reference/model/numbering/): `1)`, `a)`, `(i)`, or `1.a.i.` for one style per level |
 | `--heading-numbering <pattern>` | none | numbers the headings by a Typst numbering pattern: `1.`, `1.1`, `1.a`, `I.1`; counted from the document's top heading level, so sections that start at `##` are 1, 2, 3 |
-| `--toc` / `--no-toc` | off | a table of contents below the title, of the heading levels 1 to 3; `--toc=2` for two levels, up to 6. Its title follows `lang` |
+| `--toc` / `--no-toc` | off | a table of contents below the title, of the heading levels 1 to 3; `--toc=2` for two levels, up to 6, counted from the document's top heading level. Its title follows `lang` |
 | `--pdf-level <level>` | `default` | `default` for a small PDF, `a3b` for PDF/A-3b (archiving, e-invoices), `ua1` for PDF/UA-1 (accessibility); see [PDF levels](#pdf-levels); only as an option |
 | `--invoice <file.xml>` | | a Factur-X/ZUGFeRD e-invoice: PDF/A-3b with this invoice XML attached; see [E-invoices](#e-invoices); only as an option |
 | `--quiet`, `-q` / `--no-quiet` | off | no `wrote out.pdf` line when all goes well, for scripts and Makefiles; errors and Typst's warnings still show |
@@ -72,7 +72,8 @@ setdown --sans --scale 90% --margin 15mm report.md
 | `--help`, `-h` | | |
 
 Options can come before or after the file names, values follow their option (`--lang de`) or come after an equals
-sign (`--lang=de`), and `--` ends the options. The output defaults to the input's path with `.pdf`.
+sign (`--lang=de`), and `--` ends the options. The output defaults to the input's path with `.pdf`; a name of your own
+must end in `.pdf` as well.
 
 The same settings can go into YAML front matter; options on the command line win:
 
@@ -93,7 +94,7 @@ highlight: true
 bullet: •                # or one per level: [•, ◦]
 numbering: 1)            # quote it if YAML would read a number: "1."
 heading-numbering: 1.1   # unquoted is fine: 1 and 1. stand for "1.", 1.1 for "1.1"
-toc: true                # or the number of levels, 1 to 6; true lists 3
+toc: true                # heading levels 1 to 3; or the number of levels, 1 to 6
 page-numbers: Page 1 of 5   # or 1, 1 of 5, 1-5, none; the default is 1 / 5
 ---
 ```
@@ -141,7 +142,8 @@ quiet: true
 
 `setdown --help` names the file on the system at hand. `SETDOWN_CONFIG` names another file, and set but empty
 (`SETDOWN_CONFIG=`) skips using the config file at all. A key the file does not know, or a value setdown refuses,
-stops a conversion with a message that names the file and line. `--font-path` directories from all three places
+stops a conversion with a message that names the file and line. A value that only Typst can judge, such as a `paper` it
+does not know, shows up as an error of Typst's. `--font-path` directories from all three places
 add up; `--style`, `--background`, `--first-background` and `--pdf-level` given as options replace the defaults'
 (`--background none` drops a default background). `--no-highlight`, `--portrait`, `--no-toc`
 and `--no-quiet` turn off what a default turned on.
@@ -177,8 +179,12 @@ CommonMark with tables, footnotes, strikethrough and task lists, as
 [cmarker](https://typst.app/universe/package/cmarker) supports it. Notes:
 
 - **Page break:** `<!--raw-typst #pagebreak()-->`. Any Typst code works in such a comment, and other Markdown tools
-  ignore it.
-- **Images** resolve relative to the Markdown file and must lie in its directory or below; remote URLs do not work.
+  ignore it. Of the functions that take a path, `image` and `read` find files next to the document; hand others what
+  `read` gives, as in `#bibliography(read("refs.bib", encoding: none))`. `#include` and `#import` find packages only.
+- **Images** resolve relative to the Markdown file and must lie in its directory or below; remote URLs do not work. A
+  path with spaces is written as in a URL (`my%20photo.jpg`) or in angle brackets (`<my photo.jpg>`).
+- **Links** lead to headings (`[text](#some-heading)`) and to HTML anchors (`<a name="here"></a>`). One whose target
+  the document lacks stays plain text.
 - **Math** (`$…$`) stays plain text, so prices with dollar signs are safe.
 - **List markers** come from `bullet` and `numbering`, not from the Markdown: `1)` numbers a list like `1.`, and `*`
   or `+` bullet it like `-`. A Typst set rule in a comment changes them from where it stands, inside a list item for
@@ -197,7 +203,8 @@ the bookmarks (one per heading), the links and the document's title, authors and
 | `ua1` | PDF/UA-1 | tags for screen readers and XMP metadata; requires alternative text for every image |
 
 With `a3b` and `ua1`, Typst checks the document against the standard; a document that breaks one of its rules fails
-with Typst's message saying which.
+with Typst's message saying which. Typst also lays out the lists there, since it tags only lists of its own as lists
+for screen readers; the one difference to notice is that a list can start or end a page with a single item.
 
 **PDF/UA-1** requires a level 1 heading first and no skipped levels after it (`##`, then `####`). The front matter's
 `title` is that heading, so a document with a title starts its own at `##`; one without a title starts at `#`.
@@ -222,7 +229,7 @@ Typst cannot embed a PDF in a PDF/A-3b or PDF/UA-1, so at these levels a PDF giv
   with the last. Typst has no stretchable vertical spacing and its list items cannot be kept together, so the
   template lays out lists itself, one block per item. Only items of up to about three lines are kept with their
   neighbor, since Typst moves such a block to the next page as a whole and a long one would leave a large gap. Task
-  lists keep Typst's own layout.
+  lists keep Typst's own layout, as do all lists in the tagged [PDF levels](#pdf-levels).
 - A section sign and the abbreviations Abs., Nr. and Art. stay on the line of the number that follows.
 - Code is set in JetBrains Mono (or `mono-font`), scaled so its x-height matches the body font's. The factor is measured at render time,
   so it also holds for the sans font and inside headings. Spaces in inline code keep their width in justified lines.
@@ -230,7 +237,7 @@ Typst cannot embed a PDF in a PDF/A-3b or PDF/UA-1, so at these levels a PDF giv
 - Code blocks are black on light gray. With `--highlight`, they are colored by the language named after the opening
   backticks, in a theme of its own (in the template) whose colors all reach a contrast of at least 4.5:1.
 - Straight quotes become the language's quotation marks („…“ for `de`, “…” for `en`). Quotes typed directly are adjusted
-  as well.
+  as well. Code keeps the characters it is written with.
 - Page numbers appear at the bottom right, only when there is more than one page, as `1 / 3` unless `page-numbers`
   says otherwise.
 - With `toc`, a table of contents follows the title, with dot leaders to the page numbers and the first level in
@@ -373,7 +380,8 @@ letter says.
 - A mark at the left edge shows the first fold, a third of the page down.
 - A letter is set at 10 pt, with margins of 20 mm at the top and bottom and 22 mm at the sides. `scale`, `margin`,
   `font` and the other settings work as for any document; what the envelope fixes stays where it is. The left
-  margin must be at least 20 mm, where the window begins, and the paper A4, upright.
+  margin must be at least 20 mm, where the window begins, and the paper A4, upright. A `margin`, `paper` or
+  `landscape` among your [user defaults](#user-defaults) is for other documents and leaves letters alone.
 - `first-margin-top` and `toc` do not apply to a letter, and its pages after the first are plain pages.
 - In the tagged PDF levels, the subject is the level 1 heading; the fold mark and the rule under the return address
   are artifacts.
@@ -446,12 +454,12 @@ With [Go](https://go.dev/) 1.27 or later and Bash (Git Bash on Windows):
 ./update-deps.sh                    # move Typst, the fonts, cmarker and the Go modules to their latest releases
 ```
 
-Both first run `go run ./tools/fetch`, which downloads the Typst releases, fonts and cmarker pinned in
-[tools/versions.json](tools/versions.json) into `tools/download-cache/`, checks each against its SHA-256 and unpacks
-what the binaries embed into `internal/payload/assets/`, removing the hinting from TrueType fonts (JetBrains Mono).
-Noto Emoji has no releases; it is pinned as a file of the [google/fonts](https://github.com/google/fonts) repository
-at a commit. The license texts of Go and the Go modules compiled in come from Go's module cache, so the modules must
-be downloaded (`go mod download`). The version comes from [VERSION](VERSION).
+`build.sh` and `run-tests.sh` first run `go run ./tools/fetch`, which downloads the Typst releases, fonts and cmarker
+pinned in [tools/versions.json](tools/versions.json) into `tools/download-cache/`, checks each against its SHA-256 and
+unpacks what the binaries embed into `internal/payload/assets/`, removing the hinting from TrueType fonts (JetBrains
+Mono). Noto Emoji has no releases; it is pinned as a file of the [google/fonts](https://github.com/google/fonts)
+repository at a commit. The license texts of Go and the Go modules compiled in come from Go's module cache, so the
+modules must be downloaded (`go mod download`). The version comes from [VERSION](VERSION).
 
 ## Licenses
 

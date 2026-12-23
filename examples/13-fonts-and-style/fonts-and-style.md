@@ -63,4 +63,4 @@ setdown --font-path ~/fonts --font "Inter" --mono-font "Iosevka" report.md
 - `#set page(footer: …)` would replace the page numbers; the size of code stays matched to the body font.
 - When Typst fails on the style, setdown says which lines of Typst's `<stdin>` are the style file's.
 
-`--style` and `--font-path` exist only on the command line, since setdown hands them to Typst before Typst reads the front matter. For a single document, a `raw-typst` comment at its top can hold the same rules. The [setdown README](https://github.com/patrickbergner/setdown#fonts-and-style) has the details.
+`--style` and `--font-path` are options, or defaults in a config file, but not front matter, since setdown hands them to Typst before Typst reads it. For a single document, a `raw-typst` comment at its top can hold the same rules. The [setdown README](https://github.com/patrickbergner/setdown#fonts-and-style) has the details.

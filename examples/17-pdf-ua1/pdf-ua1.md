@@ -33,7 +33,7 @@ PDF/UA-1 does not allow a level to be skipped: after a `##`, the next deeper hea
 
 The text in the brackets of an image is its alternative text, read in place of the image:
 
-![A bar chart of the overview example's size: 42 KB as Typst writes it, 32 KB with --pdf-level a3b, 29 KB with ua1 and 25 KB at the default level.](sizes.svg)
+![A bar chart of the overview example's size: 44 KB as Typst writes it, 32 KB with --pdf-level a3b, 29 KB with ua1 and 25 KB at the default level.](sizes.svg)
 
 It should say what the image shows, as this one gives the numbers the bars stand for. An image without it makes the conversion fail with "missing alt text".
 

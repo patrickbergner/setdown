@@ -137,9 +137,10 @@ jobs:
             name=$(basename "${xml%.xml}")
             pdf=out/e-invoice/$name.pdf log=out/e-invoice/$name.txt
             (cd examples/16-pdf-a3b && $b --invoice "$OLDPWD/$xml" pdf-a3b.md "$OLDPWD/$pdf")
-            # The report's last summary is the verdict on the whole file.
+            # The report has a summary for the PDF, one for the XML and one for both. The last one, and the exit code,
+            # can say valid while the PDF's says invalid, as when its Factur-X metadata is missing, so all must be valid.
             if ! java -jar mustang.jar --action validate --source "$pdf" --no-notices --disable-file-logging > "$log" 2>&1 ||
-              ! grep -q '^  <summary status="valid"/>' "$log"; then
+              ! grep -q '^  <summary status="valid"/>' "$log" || grep -q '<summary status="invalid"/>' "$log"; then
               cat "$log"; echo "Mustang: $name is not a valid e-invoice"; exit 1
             fi
             echo "Mustang: $name is valid"

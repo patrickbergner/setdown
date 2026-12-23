@@ -47,7 +47,10 @@ func TestPageNumbers(t *testing.T) {
 		{"dashes", withFrontMatter("– 1 –", threePages), nil, []string{"– 1 –", "– 2 –", "– 3 –"}},
 		{"none", withFrontMatter("none", threePages), nil, []string{"", "", ""}},
 		{"false", withFrontMatter("false", threePages), nil, []string{"", "", ""}},
+		{"true", withFrontMatter("true", threePages), nil, []string{"1 / 3", "2 / 3", "3 / 3"}},
 		{"option", threePages, []string{"--page-numbers", "none"}, []string{"", "", ""}},
+		{"option true", withFrontMatter("none", threePages), []string{"--page-numbers", "true"},
+			[]string{"1 / 3", "2 / 3", "3 / 3"}},
 		{"option wins", withFrontMatter("none", threePages), []string{"--page-numbers=1 of 9"}, []string{"1 of 3", "2 of 3", "3 of 3"}},
 		{"one page", withFrontMatter("Page 1 of 5", "A single page.\n"), nil, []string{""}},
 	}

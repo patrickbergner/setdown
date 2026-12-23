@@ -18,6 +18,9 @@ func forwarded(sig os.Signal) bool {
 	return sig == syscall.SIGTERM || sig == syscall.SIGHUP
 }
 
+// crashed reports whether an exit code says that Typst crashed. Here, a signal says so.
+func crashed(int) bool { return false }
+
 // exitBySignal ends setdown, once it has cleaned up, by the signal that ended Typst or interrupted setdown, so the
 // calling shell sees what it would see had it run Typst itself: a Bash loop, for one, stops on Ctrl+C only then.
 // It returns for any other signal, and for one the caller had set to be ignored.

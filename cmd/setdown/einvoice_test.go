@@ -52,6 +52,7 @@ func TestReadEInvoice(t *testing.T) {
 		{"basic wl", withID("urn:factur-x.eu:1p0:basicwl"), "the profile BASIC WL carries no full invoice"},
 		{"unknown", withID("urn:example:other"), `unknown profile "urn:example:other"`},
 		{"xrechnung without a version", withID(xrechnungPrefix), "unknown profile"},
+		{"xrechnung 2 without a version", withID(xrechnung2Prefix), "unknown profile"},
 		{"no profile", strings.Replace(string(en16931), "GuidelineSpecifiedDocumentContextParameter", "Other", 2),
 			"no profile"},
 		{"ubl", `<?xml version="1.0"?><Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"/>`,
@@ -70,14 +71,16 @@ func TestReadEInvoice(t *testing.T) {
 	if _, err := readEInvoice(filepath.Join(dir, "missing.xml")); err == nil || !strings.HasPrefix(err.Error(), "no such file") {
 		t.Errorf("a missing file: %v", err)
 	}
-	// Another XRechnung version and a byte order mark are fine.
+	// Other XRechnung versions and a byte order mark are fine.
 	file := filepath.Join(dir, "invoice.xml")
-	content := "\xef\xbb\xbf" + withID(xrechnungPrefix+"2.3")
-	if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if inv, err := readEInvoice(file); err != nil || inv.profile.level != "XRECHNUNG" || string(inv.data) != content {
-		t.Errorf("XRechnung 2.3 with a BOM: %v %+v", err, inv)
+	for _, id := range []string{xrechnungPrefix + "3.1", xrechnung2Prefix + "2.3"} {
+		content := "\xef\xbb\xbf" + withID(id)
+		if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if inv, err := readEInvoice(file); err != nil || inv.profile.level != "XRECHNUNG" || string(inv.data) != content {
+			t.Errorf("%s with a BOM: %v %+v", id, err, inv)
+		}
 	}
 }
 
@@ -118,6 +121,27 @@ func TestCheckEInvoice(t *testing.T) {
 	}
 }
 
+// TestPackFails gives pack a PDF that pdfpack refuses: it stays as it is, only larger, but an e-invoice would lack the
+// metadata that makes it one, so that is an error.
+func TestPackFails(t *testing.T) {
+	pdf := []byte("%PDF-1.7\nnot what Typst writes\n")
+	var stderr bytes.Buffer
+	data, pages, err := pack(&options{output: "a.pdf"}, pdf, &stderr)
+	if err != nil || !bytes.Equal(data, pdf) || pages != 0 ||
+		!strings.HasPrefix(stderr.String(), "setdown: could not make a.pdf smaller, it stays as Typst wrote it: ") {
+		t.Errorf("%d bytes, %d pages, %v, stderr %q", len(data), pages, err, stderr.String())
+	}
+	inv, err := readEInvoice(sample(t, "en16931"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _, err = pack(&options{output: "a.pdf", pdfLevel: "a3b", invoice: inv}, pdf, &stderr)
+	if err == nil || data != nil ||
+		!strings.HasPrefix(err.Error(), "could not add the metadata that makes a.pdf an e-invoice: ") {
+		t.Errorf("an e-invoice: %d bytes, %v; want an error", len(data), err)
+	}
+}
+
 // TestEInvoice makes an e-invoice of each sample and checks what Factur-X asks of the PDF: PDF/A-3b, the XML attached
 // unchanged under its name as the pages' alternative, and the fx metadata with its extension schema in the XMP.
 func TestEInvoice(t *testing.T) {
@@ -127,6 +151,16 @@ func TestEInvoice(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := filepath.Join(work, "invoice.pdf")
+	// The last invoice open in another program, which on Windows keeps a file from being replaced, but not from being
+	// written.
+	if err := os.WriteFile(out, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	open, err := os.Open(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer open.Close()
 	reEmbedded := regexp.MustCompile(`/Type\s*/EmbeddedFile\b`)
 	for name, want := range sampleProfiles {
 		var stdout, stderr bytes.Buffer

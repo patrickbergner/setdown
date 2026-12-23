@@ -43,8 +43,6 @@ func usageText() string {
 
 // A layer is one source of user defaults.
 type layer struct {
-	source  string   // the config file or SETDOWN_OPTIONS, for messages
-	config  bool     // whether it is the config file, whose keys have no leading --
 	o       options  // its values, as the command line would give them
 	bullets []string // a list of bullets, one per level, which only the config file can give
 }
@@ -75,13 +73,6 @@ func (o *options) applyDefaults() error {
 	var fontPaths []string
 	var style, background, firstBackground, pdfLevel, quiet string
 	for _, l := range layers {
-		if err := l.o.checkValues(); err != nil {
-			msg := err.Error()
-			if l.config {
-				msg = strings.TrimPrefix(msg, "--")
-			}
-			return fmt.Errorf("%s: %s", l.source, msg)
-		}
 		for _, s := range l.o.settings() {
 			if *s.value != "" {
 				defaults[s.key] = *s.value
@@ -143,7 +134,6 @@ var optionOnlyKeys = []string{"font-path", "style", "background", "first-backgro
 // readConfig reads a config file: YAML keys with a value each, as in front matter, or a list for font-path and
 // bullet. found is false if the file is missing and need not exist.
 func readConfig(file string, required bool) (l layer, found bool, err error) {
-	l = layer{source: file, config: true}
 	data, err := os.ReadFile(file)
 	if errors.Is(err, fs.ErrNotExist) {
 		if !required {
@@ -167,8 +157,13 @@ func readConfig(file string, required bool) (l layer, found bool, err error) {
 	}
 	dir := filepath.Dir(file)
 	for i := 0; i+1 < len(root.Content); i += 2 {
-		if err := l.set(root.Content[i].Value, root.Content[i+1], dir); err != nil {
-			return l, false, fmt.Errorf("%s, line %d: %v", file, root.Content[i].Line, err)
+		err := l.set(root.Content[i].Value, root.Content[i+1], dir)
+		if err == nil {
+			// After each key, so that a value it refuses is this key's, on its line.
+			err = l.o.checkValues()
+		}
+		if err != nil {
+			return l, false, fmt.Errorf("%s, line %d: %s", file, root.Content[i].Line, strings.TrimPrefix(err.Error(), "--"))
 		}
 	}
 	return l, true, nil
@@ -257,7 +252,6 @@ func (l *layer) set(key string, v *yaml.Node, dir string) error {
 // readEnvOptions reads SETDOWN_OPTIONS: options as on the command line, split at spaces, where quotes keep a value
 // with spaces together (--margin "30mm 20mm"). found is false if it is unset or empty.
 func readEnvOptions() (l layer, found bool, err error) {
-	l = layer{source: "SETDOWN_OPTIONS"}
 	args, err := splitOptions(os.Getenv("SETDOWN_OPTIONS"))
 	if err != nil {
 		return l, false, fmt.Errorf("SETDOWN_OPTIONS: %v", err)
@@ -286,6 +280,9 @@ func readEnvOptions() (l layer, found bool, err error) {
 	}
 	o.style = expandHome(o.style)
 	o.background, o.firstBackground = expandHome(o.background), expandHome(o.firstBackground)
+	if err := o.checkValues(); err != nil {
+		return l, false, fmt.Errorf("SETDOWN_OPTIONS: %v", err)
+	}
 	l.o = o
 	return l, true, nil
 }

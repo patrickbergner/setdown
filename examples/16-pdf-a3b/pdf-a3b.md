@@ -19,7 +19,7 @@ Your reference: 04011000-12345-34 · Delivered on November 20, 2026
 | VAT 19 %                       |          |            |  €24.87 |
 | **Total**                      |          |            | **€155.77** |
 
-Payable within 30 days without deduction, by December 21, 2026, to IBAN DE89 3704 0044 0532 0130 00, quoting the invoice number. VAT ID DE123456789. Questions: Jane Doe, +49 30 1234567, jane.doe@example.com.
+Payable within 30 days without deduction, by December 21, 2026, to IBAN DE89 3704 0044 0532 0130 00, quoting the invoice number. VAT ID DE123456789.
 
 ## How this PDF is made
 
@@ -37,4 +37,4 @@ The profiles BASIC, EN 16931, EXTENDED and XRECHNUNG work; the XML for XRECHNUNG
 
 - **The XML** comes from the accounting software or an e-invoicing library; setdown does not write it. The one here is a sample.
 - **The pages and the XML must agree.**
-- **Sending:** where a country requires a platform or network for e-invoices, the file has to go through it.
+- **Sending:** where a country requires a platform or network for e-invoices, the file has to go there.

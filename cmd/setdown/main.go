@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -188,7 +189,7 @@ func run(args []string, stdout, stderr io.Writer) (int, os.Signal) {
 		notef(stderr, "%v", err)
 		return 1, nil
 	}
-	return convert(&o, stdout, stderr)
+	return convert(&o, stderr)
 }
 
 // parseArgs reads the command line by hand: options anywhere, -- ends them, and a value follows its option (or, for
@@ -373,6 +374,10 @@ func (o *options) check() error {
 	if out, err := os.Stat(o.output); err == nil && os.SameFile(in, out) {
 		return fmt.Errorf("the output would overwrite the input: %s", o.output)
 	}
+	// A second Markdown file (setdown *.md) must not be taken for the output and overwritten.
+	if !strings.EqualFold(filepath.Ext(o.output), ".pdf") {
+		return fmt.Errorf("the output's name must end in .pdf, got: %s", o.output)
+	}
 	if err := o.checkValues(); err != nil {
 		return err
 	}
@@ -414,7 +419,7 @@ func (o *options) checkValues() error {
 	if o.firstMarginTop != "" && !lengthPattern.MatchString(o.firstMarginTop) {
 		return fmt.Errorf("--first-margin-top must be a length such as 60mm, got: %s", o.firstMarginTop)
 	}
-	if o.pageNumbers != "" && !pageNumbersOff(o.pageNumbers) {
+	if o.pageNumbers != "" && !pageNumbersOff(o.pageNumbers) && !isTrue(o.pageNumbers) {
 		if n := len(numberPattern.FindAllString(o.pageNumbers, -1)); n < 1 || n > 2 {
 			return fmt.Errorf("--page-numbers must be none or show a number for the page, and maybe one for the "+
 				"number of pages, as in \"1 / 5\" or \"Page 1 of 5\", got: %s", o.pageNumbers)
@@ -511,7 +516,7 @@ func pageNumbersOff(v string) bool {
 }
 
 // convert runs Typst on the input with the template on stdin and reports what it wrote.
-func convert(o *options, stdout, stderr io.Writer) (int, os.Signal) {
+func convert(o *options, stderr io.Writer) (int, os.Signal) {
 	p, err := payload.Embedded()
 	if err != nil {
 		notef(stderr, "%v", err)
@@ -582,8 +587,10 @@ func convert(o *options, stdout, stderr io.Writer) (int, os.Signal) {
 		// At the end, so that the line numbers of a style file stay as setdown reports them.
 		template = append(append([]byte{}, template...), o.invoice.typstLine()...)
 	}
-	// The template comes in on stdin, so the input's directory can be the root that Markdown paths resolve against.
-	code, sig, err := runTypst(env, sigs, args, template, stdout, stderr)
+	// The template comes in on stdin, so the input's directory can be the root that Markdown paths resolve against, and
+	// the PDF goes out on stdout, so setdown writes the output once and only when all is well.
+	var pdf bytes.Buffer
+	code, sig, err := runTypst(env, sigs, args, template, &pdf, stderr)
 	if err != nil {
 		notef(stderr, "%v", err)
 		return 1, nil
@@ -608,19 +615,20 @@ func convert(o *options, stdout, stderr io.Writer) (int, os.Signal) {
 		}
 		return code, nil
 	}
-	opts := pdfpack.Options{DropMetadata: o.level() == "default"}
-	if o.invoice != nil {
-		opts.FacturX = o.invoice.facturX()
-	}
-	pages, err := shrink(o.output, opts)
+	data, pages, err := pack(o, pdf.Bytes(), stderr)
 	if err != nil {
-		// The PDF is fine as Typst wrote it, only larger.
-		notef(stderr, "could not make %s smaller, it stays as Typst wrote it: %v", o.output, err)
+		notef(stderr, "%v", err)
+		return 1, nil
+	}
+	// In place rather than by a rename, so that an output that is a link stays one, and keeps its permissions.
+	if err := os.WriteFile(o.output, data, 0o666); err != nil {
+		notef(stderr, "could not write the PDF: %v", err)
+		return 1, nil
 	}
 	if !isTrue(o.quiet) {
-		report(stderr, o.output, pages)
+		report(stderr, o.output, data, pages)
 	}
-	// Typst had ended, so a signal since then waited for the PDF to be complete; setdown ends by it now.
+	// Typst had ended, so a signal since then waited for the PDF to be written; setdown ends by it now.
 	if sig := sigs.interrupted(); sig != nil {
 		return exitCode(sig), sig
 	}
@@ -659,52 +667,42 @@ func runTypst(env *launch.Setup, sigs *signals, args []string, stdin []byte, std
 			return 0, nil, fmt.Errorf("running Typst: %v", err)
 		}
 		if ws, ok := exit.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			if !slices.Contains(caughtSignals, os.Signal(ws.Signal())) {
+				notef(stderr, "Typst was ended by a signal: %v", ws.Signal())
+			}
 			return 0, ws.Signal(), nil
+		}
+		if crashed(exit.ExitCode()) {
+			notef(stderr, "Typst crashed, with exit code %#x", uint32(exit.ExitCode()))
 		}
 		return exit.ExitCode(), nil, nil
 	}
 	return 0, nil, nil
 }
 
-// shrink rewrites the PDF Typst wrote with pdfpack and returns its page count. The new file replaces the old one by
-// a rename, so the output is never half written, and keeps its permissions.
-func shrink(output string, opts pdfpack.Options) (int, error) {
-	data, err := os.ReadFile(output)
-	if err != nil {
-		return 0, err
+// pack rewrites the PDF Typst made with pdfpack and returns it with its page count. A PDF that pdfpack refuses stays as
+// it is, with a page count of 0, except an e-invoice, which would lack its metadata.
+func pack(o *options, pdf []byte, stderr io.Writer) ([]byte, int, error) {
+	opts := pdfpack.Options{DropMetadata: o.level() == "default"}
+	if o.invoice != nil {
+		opts.FacturX = o.invoice.facturX()
 	}
-	packed, res, err := pdfpack.Pack(data, opts)
-	if err != nil {
-		return 0, err
+	packed, res, err := pdfpack.Pack(pdf, opts)
+	switch {
+	case err == nil:
+		return packed, res.Pages, nil
+	case o.invoice != nil:
+		return nil, 0, fmt.Errorf("could not add the metadata that makes %s an e-invoice: %v", o.output, err)
 	}
-	fi, err := os.Stat(output)
-	if err != nil {
-		return 0, err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(output), ".setdown-*.pdf")
-	if err != nil {
-		return 0, err
-	}
-	defer os.Remove(tmp.Name()) // fails once renamed
-	_, err = tmp.Write(packed)
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Chmod(tmp.Name(), fi.Mode().Perm())
-	}
-	if err == nil {
-		err = os.Rename(tmp.Name(), output)
-	}
-	if err != nil {
-		return 0, err
-	}
-	return res.Pages, nil
+	// The PDF is fine as Typst made it, only larger.
+	notef(stderr, "could not make %s smaller, it stays as Typst wrote it: %v", o.output, err)
+	return pdf, 0, nil
 }
 
 // typstArgs returns the arguments of typst compile. The fonts and cmarker come from setdown's own directories, the
 // user's fonts from --font-path after them. Typst looks for a package in the --package-path directory before its
-// cache, so nothing is downloaded, and it takes no system fonts, so a document comes out the same everywhere.
+// cache, so nothing is downloaded, and it takes no system fonts, so a document comes out the same everywhere. The
+// template comes in on stdin and the PDF goes out on stdout.
 func typstArgs(o *options, root, fonts, packages string) []string {
 	name := filepath.Base(o.input)
 	args := []string{"compile", "--root", root, "--font-path", fonts}
@@ -712,7 +710,10 @@ func typstArgs(o *options, root, fonts, packages string) []string {
 		args = append(args, "--font-path", dir)
 	}
 	args = append(args, "--ignore-system-fonts", "--package-path", packages,
-		"--input", "md="+name, "--input", "name="+strings.TrimSuffix(name, filepath.Ext(name)))
+		"--input", "md="+jsonString(name), "--input", "name="+strings.TrimSuffix(name, filepath.Ext(name)))
+	if o.level() != "default" {
+		args = append(args, "--input", "tagged=true")
+	}
 	for _, s := range o.settings() {
 		if *s.value != "" {
 			args = append(args, "--input", s.key+"="+*s.value)
@@ -727,27 +728,27 @@ func typstArgs(o *options, root, fonts, packages string) []string {
 		args = append(args, "--input", "defaults="+string(data))
 	}
 	args = append(args, pdfLevels[o.level()]...)
-	output := o.output
-	if strings.HasPrefix(output, "-") {
-		output = "." + string(filepath.Separator) + output // not an option, nor stdout
+	return append(args, "--format", "pdf", "-", "-")
+}
+
+// jsonString returns s as a JSON string, for an --input whose spaces matter: Typst trims those around a value.
+func jsonString(s string) string {
+	data, err := json.Marshal(s)
+	if err != nil {
+		panic(err) // strings
 	}
-	return append(args, "-", output)
+	return string(data)
 }
 
 // pageTree finds the page count when pdfpack did not. Typst writes one flat, uncompressed page tree, so the count can
 // be read as text.
 var pageTree = regexp.MustCompile(`/Type */Pages[^>\n]*/Count ([0-9]+)`)
 
-// report says what setdown wrote; pages is the page count, 0 if unknown.
-func report(stderr io.Writer, output string, pages int) {
-	data, err := os.ReadFile(output)
-	if err != nil {
-		notef(stderr, "wrote %s", output)
-		return
-	}
-	size := formatSize(int64(len(data)))
+// report says what setdown wrote, the PDF to output; pages is the page count, 0 if unknown.
+func report(stderr io.Writer, output string, pdf []byte, pages int) {
+	size := formatSize(int64(len(pdf)))
 	if pages == 0 {
-		if m := pageTree.FindSubmatch(data); m != nil {
+		if m := pageTree.FindSubmatch(pdf); m != nil {
 			pages, _ = strconv.Atoi(string(m[1]))
 		}
 	}

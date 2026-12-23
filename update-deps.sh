@@ -38,11 +38,11 @@ fi
 
 echo "== Tests and builds"
 ./run-tests.sh
-./build.sh
-
+# Before the builds, which stamp it into the binaries.
 if [ $# -eq 1 ]; then
     printf '%s\n' "$1" > VERSION
 fi
+./build.sh
 
 echo
 echo "== Changes to review"

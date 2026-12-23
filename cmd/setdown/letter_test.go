@@ -346,6 +346,42 @@ func TestLetterErrors(t *testing.T) {
 	}
 }
 
+// TestLetterDefaults checks that the user's defaults for the pages of other documents leave a letter's form alone, and
+// that first-margin-top, which is not for letters, does not stop one. Other defaults apply, here the font.
+func TestLetterDefaults(t *testing.T) {
+	doc := letterMarkdown(testFrom+testDate, recipient(3))
+	want := convertPDF(t, doc, "--sans")
+	writeConfig(t, "margin: 15mm\npaper: us-letter\nlandscape: true\nfirst-margin-top: 16mm\nfont: sans\n")
+	for _, args := range [][]string{nil, {"--first-margin-top", "10mm"}} {
+		if got := convertPDF(t, doc, args...); !reflect.DeepEqual(got.placed, want.placed) || got.width != want.width {
+			t.Errorf("%q: with defaults for other documents, %v\n%v\nwant %v\n%v", args, got, got.placed, want, want.placed)
+		}
+	}
+	// The letter's own settings and options still count.
+	if msg := convertFailure(t, doc, "--margin", "15mm"); !strings.Contains(msg, "needs a left margin of at least 20mm") {
+		t.Errorf("--margin 15mm: stderr %q", msg)
+	}
+}
+
+// TestLetterPhone checks the link of a phone number, without the (0) of a number that has the country's code.
+func TestLetterPhone(t *testing.T) {
+	for phone, want := range map[string]string{"0221 4710-123": "tel:02214710123",
+		"+49 (0)221 4710-123": "tel:+492214710123", "(0221) 4710 123": "tel:02214710123"} {
+		work := sandbox(t)
+		in := filepath.Join(work, "letter.md")
+		if err := os.WriteFile(in, []byte(letterMarkdown("phone: "+phone+"\n", recipient(3))), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		if code, _ := run([]string{in}, &stdout, &stderr); code != 0 {
+			t.Fatalf("%s: exit %d\n%s", phone, code, stderr.String())
+		}
+		if content := pdfContent(t, filepath.Join(work, "letter.pdf")); !bytes.Contains(content, []byte("("+want+")")) {
+			t.Errorf("%s: no link to %s", phone, want)
+		}
+	}
+}
+
 // toYAMLFlow is to as a front matter line with a flow sequence.
 func toYAMLFlow(lines []string) string { return "to: [" + strings.Join(lines, ", ") + "]\n" }
 

@@ -1,5 +1,5 @@
 // Template of setdown, which passes it on stdin with the Markdown file's directory as the root.
-// Inputs (all strings): md (file name below the root), name (fallback title), and the optional font, mono-font, scale, lang, paper, landscape, margin, first-margin-top, highlight, bullet, numbering, page-numbers, toc and heading-numbering, which win over the front matter.
+// Inputs (all strings): md (file name below the root, as a JSON string, since Typst trims an input's spaces), name (fallback title), tagged (true at the PDF levels that hold tags, see layout-list), and the optional font, mono-font, scale, lang, paper, landscape, margin, first-margin-top, highlight, bullet, numbering, page-numbers, toc and heading-numbering, which win over the front matter.
 // defaults, a JSON object, holds the user's defaults for the same keys (config file, SETDOWN_OPTIONS), which the front matter wins over.
 // setdown puts a --style file in place of the line that marks its place, after the template's rules.
 // It puts the --background and --first-background files in place of another such line, before the page's set rule.
@@ -63,20 +63,57 @@
 // image and read come from here; other functions that take a path take read's bytes as well, such as pdf.attach.
 #let root-path(source) = if type(source) == str and not source.starts-with("/") { "/" + source } else { source }
 
+// Links and image paths in Markdown are URLs, in which editors write a space as %20 and an ü as %C3%BC. Only what
+// is UTF-8 is decoded, so that a lone percent sign stays.
+#let decode-url(url) = url.replace(
+    regex(
+        "(?i)(%[0-7][0-9a-f]|%(c[2-9a-f]|d[0-9a-f])%[89ab][0-9a-f]|%e[0-9a-f](%[89ab][0-9a-f]){2}|"
+            + "%f[0-4](%[89ab][0-9a-f]){3})+",
+    ),
+    m => str(bytes(m.text.split("%").slice(1).map(digits => int(digits, base: 16)))),
+)
+#let markdown-image(source, ..args) = image(
+    root-path(if type(source) == str { decode-url(source) } else { source }),
+    ..args,
+)
+
+// HTML that cmarker would stop at: an <a> without a link, which marks a place for links to jump to, and an image size
+// other than whole numbers. Browsers take 50px for 50 and ignore a size they cannot read.
+#let html-anchor(attrs, body) = {
+    let href = attrs.at("href", default: "")
+    let name = attrs.at("id", default: attrs.at("name", default: ""))
+    let content = if href.trim("#", at: start) == "" { body } else if href.starts-with("#") {
+        link(label(href.slice(1)), body)
+    } else { link(href, body) }
+    if name == "" { content } else { [#metadata(none)#label(name)#content] }
+}
+#let html-size(attrs, key) = {
+    let size = attrs.at(key, default: "").match(regex("^\s*(\d+(?:\.\d+)?)\s*(%|px)?\s*$"))
+    if size == none { return auto }
+    let (number, unit) = size.captures
+    float(number) * if unit == "%" { 1% } else { 1pt }
+}
+#let html-image(attrs) = if "src" in attrs {
+    markdown-image(attrs.src, alt: attrs.at("alt", default: none), width: html-size(attrs, "width"), height: html-size(
+        attrs,
+        "height",
+    ))
+}
+
 #let (meta, body) = cmarker.render-with-metadata(
-    read("/" + sys.inputs.md),
+    // A byte order mark, which some Windows editors write, would hide the front matter.
+    read("/" + json(bytes(sys.inputs.md))).trim("\u{FEFF}", at: start, repeat: false),
     metadata-block: "frontmatter-yaml",
     task-list-marker: task-box,
+    html: (a: html-anchor, img: ("void", html-image)),
     scope: (
-        image: (source, ..args) => image(root-path(source), ..args),
+        image: markdown-image,
         read: (path, ..args) => read(root-path(path), ..args),
+        // [top](#) links to an empty label, which Typst refuses to make. This one no document has.
+        label: name => label(if name == "" { "setdown-no-target" } else { name }),
     ),
 )
 #let meta = if type(meta) == dictionary { meta } else { (:) }
-// An option wins over the front matter, which wins over the user's defaults (strings, or a list of strings for
-// bullet), which win over the template's own.
-#let user-defaults = json(bytes(sys.inputs.at("defaults", default: "{}")))
-#let setting(key, default) = sys.inputs.at(key, default: meta.at(key, default: user-defaults.at(key, default: default)))
 
 // A letter: the front matter names its form under letter and holds all the letter says, so that the Markdown file
 // is complete in itself; none of it comes from options or the user's defaults. din-lang is a letter for a DIN lang
@@ -91,6 +128,22 @@
         v
     }
 }
+
+// An option wins over the front matter, which wins over the user's defaults (strings, or a list of strings for
+// bullet), which win over the template's own. A key without a value counts as not given. A letter's form sets its
+// page, so the user's defaults for the pages of other documents are not for it.
+#let user-defaults = {
+    let defaults = json(bytes(sys.inputs.at("defaults", default: "{}")))
+    if letter != none {
+        for key in ("paper", "landscape", "margin", "first-margin-top") { let _ = defaults.remove(key, default: none) }
+    }
+    defaults
+}
+#let setting(key, default) = {
+    let value = sys.inputs.at(key, default: meta.at(key, default: none))
+    if value == none { user-defaults.at(key, default: default) } else { value }
+}
+
 #let letter-value(key, v) = {
     assert(type(v) in (str, int, float), message: key + " must be text, got " + repr(v))
     str(v).trim()
@@ -170,6 +223,8 @@
     if lower(v) in ("serif", "sans") { fonts.at(lower(v)) } else { v }
 }
 #let mono-font = font-name(setting("mono-font", fonts.mono))
+// A family from outside setdown may be missing, or lack characters; the bundled one then comes before any other.
+#let with-fallback(font, bundled) = (font, ..if font not in fonts.values() { (bundled,) }, emoji-font)
 #let (lang, region) = {
     let parts = str(setting("lang", "en")).split("-")
     (lower(parts.at(0)), parts.at(1, default: none))
@@ -182,9 +237,9 @@
 // A letter has margins of its own, unless a setting gives others.
 #let page-margin = parse-margin(setting("margin", if letter != none { "20mm 22mm" } else { "20mm" }))
 // The first page's top margin, which Typst cannot set for one page alone: the body begins with space to make up the
-// difference to the other pages' top margin.
+// difference to the other pages' top margin. A letter's first page is laid out by itself.
 #let first-margin-top = {
-    let value = setting("first-margin-top", none)
+    let value = if letter == none { setting("first-margin-top", none) }
     if value == none { none } else {
         let message = "first-margin-top must be a length such as 60mm, got " + repr(value)
         let v = if type(value) == length { value } else {
@@ -206,9 +261,11 @@
 // pages, and the rest is printed as it stands, so "1 / 5", "1 of 5" and "Page 1 of 5" all work. Typst's own
 // numbering patterns would count the a in "Page" as well. none or false turns the numbers off.
 #let page-format = {
-    let value = setting("page-numbers", "1 / 5")
-    if value == false or value == none or lower(str(value)) in ("none", "false", "off", "no") { none } else {
-        let format = if value == true { "1 / 5" } else { str(value) }
+    let default = "1 / 5"
+    let value = setting("page-numbers", default)
+    if value == true or (type(value) == str and lower(value) in ("true", "yes", "on")) { value = default }
+    if value == false or lower(str(value)) in ("none", "false", "off", "no") { none } else {
+        let format = str(value)
         let numbers = format.matches(regex("\d+"))
         assert(numbers.len() in (1, 2), message: "page-numbers must be none or show a number for the page, and maybe "
             + "one for the number of pages, as in \"1 / 5\" or \"Page 1 of 5\", got " + repr(format))
@@ -254,7 +311,7 @@
 )
 // A letter is set at 10pt, the size common in letters.
 #let body-size = (if letter != none { 10pt } else { base-size }) * parse-scale(setting("scale", 1))
-#set text(font: (body-font, emoji-font), size: body-size, lang: lang, region: region)
+#set text(font: with-fallback(body-font, fonts.serif), size: body-size, lang: lang, region: region)
 // Sequences that the covers above would split between fonts come from Noto Emoji as a whole: a keycap (1️⃣), whose
 // digit is no emoji of its own; a symbol that is text by default, asked by the emoji variation selector to look like
 // an emoji (❤️, ✔️); and emoji joined into one (🧑‍⚕️, 🏳️‍🌈), whose parts may be such symbols. A symbol without the
@@ -270,13 +327,21 @@
 }): set text(font: fonts.emoji)
 #set par(justify: true, leading: 0.75em, spacing: 1.25em)
 
+// The next rules are for text. Code shows the characters to type, so it turns smart quotes off, which they go by.
+#show raw: set smartquote(enabled: false)
+#let in-text(replacement) = it => context if smartquote.enabled { replacement(it) } else { it }
+
 // cmarker's smart punctuation produces English quotes; Typst's smart quotes follow the language.
 // German low quotes typed in the source are included, so Typst knows which quote they open.
-#show regex("[“”„]"): smartquote(double: true)
-#show regex("[‘’‚]"): smartquote(double: false)
+// An apostrophe in front of a letter or digit (it’s, the 1990’s, ’90s) stays one: Typst would take it for a prime
+// after a digit and for an opening quote at the start of a word.
+#show regex("[“”„]"): in-text(_ => smartquote(double: true))
+#show regex("’[\p{L}\p{N}]|[‘’‚]"): in-text(it => {
+    if it.text.clusters().len() > 1 { it } else { smartquote(double: false) }
+})
 
 // A section sign or a legal abbreviation stays on the line of the number that follows (§ 13 Abs. 3 Nr. 1).
-#show regex("(§§?|Abs\.|Nr\.|Art\.) \d"): it => it.text.replace(" ", sym.space.nobreak)
+#show regex("(§§?|Abs\.|Nr\.|Art\.) \d"): in-text(it => it.text.replace(" ", sym.space.nobreak))
 
 // Spacing in Typst: between two blocks the larger of below and above applies; after a block, a paragraph keeps the
 // block's below, and before one it gets its above. Values in em refer to the body size unless set inside a heading.
@@ -346,10 +411,10 @@
 #let is-styled(c) = repr(c.func()) == "styled"
 #let plain(c) = if c.has("text") { c.text } else if c.has("body") { plain(c.body) } else if c.has("child") {
     plain(c.child)
-} else if c.has("children") { c.children.map(plain).join() } else { "" }
+} else if c.has("children") { c.children.map(plain).fold("", (a, b) => a + b) } else { "" }
 #let is-space(c) = c.func() == [ ].func()
 #let is-block(c) = c.func() in (parbreak, heading, list, enum, table, quote, figure, block, divider, pagebreak) or (
-    c.func() == raw and c.block
+    c.func() == raw and c.at("block", default: false)
 ) or is-styled(c)
 #let children-of(c) = if c.func() == [].func() { c.children } else { (c,) }
 #let has-list(c) = c.func() in (list, enum) or (is-styled(c) and has-list(c.child)) or (
@@ -359,7 +424,9 @@
 
 // The first block among children from index i on, looking past spaces and paragraph breaks and into styled content.
 #let next-block(children, i) = {
-    for c in children.slice(i) {
+    while i < children.len() {
+        let c = children.at(i)
+        i += 1
         if is-space(c) or c.func() == parbreak { continue }
         if is-styled(c) { return next-block(children-of(c.child), 0) }
         return c
@@ -391,6 +458,9 @@
     marker,
 ) == function { marker(depth) } else { marker }
 
+// The length of a text in Latin characters, of which a Chinese, Japanese or Korean one takes the room of two.
+#let text-length(s) = s.clusters().len() + s.matches(regex("[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}]")).len()
+
 // Lays out a list as one block per item with the marker set beside it. Typst's own list items cannot stick to each
 // other, these blocks can: the first item stays with the second and the second to last with the last. Only short
 // items stick (about three lines, estimated from the text length), because Typst moves a sticky block that does not
@@ -398,7 +468,9 @@
 // is, so set rules before it apply; depth holds the list nesting level and the numbers of the enclosing enum items.
 // process(body, marker, depth) prepares an item's body and puts the marker into its first line or lead-in block, so
 // the marker moves with them when they go to the next page. A list with its own marker (a task list, whose
-// checkboxes cmarker draws as markers) keeps Typst's layout.
+// checkboxes cmarker draws as markers) keeps Typst's layout. So does every list in a PDF with tags: Typst tags only
+// lists of its own as lists, and a screen reader is to announce them, which matters more than where a page ends.
+#let tagged = sys.inputs.at("tagged", default: "false") == "true"
 #let layout-list(it, in-item, depth, process) = {
     let numbered = it.func() == enum
     let start = it.at("start", default: 1)
@@ -408,9 +480,15 @@
     let inner(i) = if numbered { (..depth, enum: (..depth.enum, numbers.at(i))) } else {
         (..depth, list: depth.list + 1)
     }
-    if it.has("marker") {
+    let spacing = if it.children.any(has-nested) { group-spacing } else { item-spacing }
+    if it.has("marker") or tagged {
         let fields = it.fields()
-        let items = fields.remove("children").enumerate().map(((i, item)) => item.func()(process(item.body, none, inner(i))))
+        if tagged { fields.spacing = spacing }
+        // At full width, as Typst would make the items only as wide as their longest line, short of the margin.
+        let items = fields.remove("children").enumerate().map(((i, item)) => item.func()(
+            ..if item.at("number", default: none) != none { (item.number,) },
+            block(width: 100%, process(item.body, none, inner(i))),
+        ))
         return it.func()(..fields, ..items)
     }
     context {
@@ -422,9 +500,13 @@
         }
         let column = calc.max(..labels.map(l => measure(l).width))
         let gap = if numbered { 0.6em } else { 0.75em }
-        let spacing = if it.children.any(has-nested) { group-spacing } else { item-spacing }
-        let line-chars = (page.width - page-margin.left - page-margin.right) / (0.5 * text.size)
-        let short(i) = not has-nested(it.children.at(i)) and plain(it.children.at(i).body).len() <= 3 * line-chars
+        // page.width is that of the paper upright.
+        let width = if page.flipped { page.height } else { page.width }
+        let line-chars = (width - page-margin.left - page-margin.right) / (0.5 * text.size)
+        let short(i) = {
+            let item = it.children.at(i)
+            not has-nested(item) and text-length(plain(item.body)) <= 3 * line-chars
+        }
         let n = it.children.len()
         let items = it.children.enumerate().map(((i, item)) => {
             let sticky = ((i == 0 and n >= 3) or (i == n - 2)) and short(i)
@@ -456,16 +538,21 @@
             continue
         }
         let words = run.filter(r => not is-space(r))
-        let following = if c == none { none } else { next-block(children, i) }
+        // What a lead-in leads into: in an item, any text before a nested list or table; else a paragraph that ends in
+        // a colon. Only these ask, as every call hashes its arguments, here all that follows in the document.
+        let following = if words.len() > 0 and c != none and (in-item or plain(run.join()).trim().ends-with(":")) {
+            next-block(children, i)
+        }
         if words.len() == 1 and words.first().func() == strong and not in-item and c != none {
             let style = heading-styles.last()
             let above = if after-heading { 0pt } else { style.above * body-size }
             out.push(block(sticky: true, above: above, below: style.below * body-size, par(justify: false, run.join())))
-        } else if words.len() > 0 and following != none and following.func() in (list, enum, table) and (
-            in-item or plain(run.join()).trim().ends-with(":")
-        ) {
-            let above = if in-item or after-heading { 0pt } else { par.spacing }
-            out.push(block(sticky: true, above: above, below: 0pt, { lead; run.join() }))
+        } else if following != none and following.func() in (list, enum, table) {
+            // In an item, what stands above keeps its distance, a paragraph or a code block for one. At full width, as
+            // the block would else end with its longest line, short of the margin. The paragraph break makes the text
+            // a paragraph, which a PDF's tags name as such.
+            let above = if in-item { auto } else if after-heading { 0pt } else { par.spacing }
+            out.push(block(sticky: true, above: above, below: 0pt, width: 100%, { lead; run.join(); parbreak() }))
             lead = none
         } else if words.len() > 0 {
             out += (lead, ..run)
@@ -505,36 +592,56 @@
 #show raw.where(block: true): set par(justify: false)
 
 // Spaces in inline code keep their width in justified lines: that of an x, which is every glyph's in a monospaced
-// font, measured where the space stands so it holds for any mono-font. The zero-width space still allows a break.
+// font, measured where the space stands so it holds for any mono-font. Each stays a space in the PDF's text, inside a
+// box that has the width. The zero-width space still allows a break.
 // After = and &, long parameter strings may break as well.
 #show raw.where(block: false): it => {
-    show " ": context box(width: measure("x").width) + sym.zws
+    show " ": context box(width: measure("x").width, " ") + sym.zws
     show regex("[=&]"): it => it + sym.zws
     it
 }
 
 // The bar reaches half a line (cap height plus leading) above and below the text; outset keeps the text in place.
-// The spacing is explicit, since the quote's own block would add a large gap above.
-#show quote.where(block: true): it => block(above: 1.6em, below: 1.6em, stroke: (left: 1.5pt + luma(190)), inset: (left: 1em), outset: (y: 0.7em), it.body)
+// The spacing is explicit, since the quote's own block would add a large gap above. Markdown has no attribution, but
+// Typst code in a comment can give one, which is set as Typst does.
+#show quote.where(block: true): it => block(above: 1.6em, below: 1.6em, stroke: (left: 1.5pt + luma(190)), inset: (left: 1em), outset: (y: 0.7em), {
+    it.body
+    let source = it.attribution
+    if source != none {
+        if type(source) == label { source = cite(source, form: "prose") }
+        block(above: 0.9em, width: 100%, align(end, [— #source]))
+    }
+})
 
 #set table(inset: (x: 0.6em, y: 0.7em), stroke: (_, y) => if y == 0 { (bottom: 0.6pt) } else { (bottom: 0.3pt + luma(190)) })
 #show table: set par(justify: false)
 #show table: set block(above: 1em, below: 1.5em)
 #show table.cell.where(y: 0): set text(weight: "semibold")
 
-#show link: it => if type(it.dest) == str { underline(stroke: 0.4pt, offset: 0.18em, it) } else { it }
+// A link into the document whose target is missing stays plain text, as in a browser, where Typst would stop. The
+// target may be written as in a URL (#gr%C3%B6%C3%9Fe), and the first of several with one name counts.
+#show link: it => if type(it.dest) == str {
+    underline(stroke: 0.4pt, offset: 0.18em, it)
+} else if type(it.dest) == label {
+    context {
+        let targets = query(it.dest)
+        if targets.len() == 0 { targets = query(label(decode-url(str(it.dest)))) }
+        if targets.len() == 0 { it.body } else { link(targets.first().location(), it.body) }
+    }
+} else { it }
 
 // No programming ligatures (-> as an arrow, != as ≠): printed code should show the characters to type.
-#show raw: set text(font: (mono-font, emoji-font), features: (calt: 0))
+#show raw: set text(font: with-fallback(mono-font, fonts.mono), features: (calt: 0))
 
 // Heading numbers: a Typst numbering pattern such as "1.1" or "I.a", or none. YAML reads an unquoted 1.1 as a number,
-// which stands for the same pattern, and 1 or 1. as a whole number, which stands for "1." (the pattern "1" would
-// number a subsection 11).
+// which stands for the same pattern, and 1 or 1. as a whole number, which stands for "1.", as does a 1 from an option
+// or the config file (the pattern "1" would number a subsection 11).
 #let heading-pattern = {
     let value = setting("heading-numbering", none)
     if type(value) == int or (type(value) == float and calc.fract(value) == 0) {
         value = str(int(value)) + "."
     } else if type(value) == float { value = str(value) }
+    if type(value) == str and value.trim() == "1" { value = "1." }
     if value == none or value == false or (type(value) == str and lower(value.trim()) in ("none", "false", "off", "no", "")) {
         none
     } else {
@@ -556,7 +663,8 @@
     (..numbers) => numbering(heading-pattern, ..numbers.pos().slice(calc.min(top-level, numbers.pos().len()) - 1))
 })
 
-// The table of contents, below the title: true for the headings of levels 1 to 3, a number for that many levels.
+// The table of contents, below the title: true for the headings of levels 1 to 3, a number for that many levels from
+// that of the document's top headings on, as for the heading numbers.
 #let toc-depth = {
     let value = setting("toc", false)
     let message = "toc must be true, false or the number of heading levels from 1 to 6, got " + repr(value)
@@ -569,8 +677,18 @@
     }
     if value == none or value == false { none } else if value == true { 3 } else {
         assert(type(value) == int and value >= 1 and value <= 6, message: message)
-        value
+        top-level - 1 + value
     }
+}
+// A heading's footnote belongs to the heading: in its entry as well, Typst would print it twice.
+#let is-sequence(c) = c.func() == [].func()
+#let has-note(c) = c.func() == footnote or (is-sequence(c) and c.children.any(has-note))
+#let without-notes(c) = if is-sequence(c) {
+    c.children.filter(child => child.func() != footnote).map(without-notes).join()
+} else { c }
+#show outline.entry: it => {
+    let inner = it.inner()
+    if has-note(inner) { link(it.element.location(), it.indented(it.prefix(), without-notes(inner))) } else { it }
 }
 // Entries of the first level stand apart a little and in the headings' weight.
 #show outline.entry.where(level: 1): set block(above: 1.1em)
@@ -579,6 +697,7 @@
 // A --style file comes here, so its set and show rules win over the template's and apply to the title as well.
 // It can use what the template defines, such as meta (the front matter) and setting(key, default).
 // setdown: --style
+// A comment the style file does not close ends here, rather than take the rest of the template with it: */
 
 // A letter's first page is a form: what the envelope and the fold fix stays in place on the page, whatever the text's
 // size; the rest scales with the text, and the sides follow the margins.
@@ -628,7 +747,12 @@
     }
     let contact = ()
     if sender-email != none { contact.push(link("mailto:" + sender-email, sender-email)) }
-    if sender-phone != none { contact.push(link("tel:" + sender-phone.replace(regex("[^+0-9]"), ""), sender-phone)) }
+    if sender-phone != none {
+        // The (0) in +49 (0)221 is for calls within the country only.
+        let number = sender-phone
+        if number.starts-with(regex("\+|00")) { number = number.replace("(0)", "") }
+        contact.push(link("tel:" + number.replace(regex("[^+0-9]"), ""), sender-phone))
+    }
     if contact.len() > 0 { lines-at(23.2mm, contact, alignment: right) }
 
     // The window: the return address, a rule 0.6em below it, 1.5em of space and the recipient in bold. The block is
@@ -690,7 +814,7 @@
 #if letter != none { letter-head }
 
 // Weak spacing would vanish at the top of the page.
-#if letter == none and first-margin-top != none and first-margin-top > page-margin.top {
+#if first-margin-top != none and first-margin-top > page-margin.top {
     v(first-margin-top - page-margin.top, weak: false)
 }
 
@@ -703,11 +827,6 @@
     })
 }
 
-// Its title is a level 1 heading in the language of the document, outside the outline and the bookmarks.
-#if letter == none and toc-depth != none {
-    block(below: 2em, outline(depth: toc-depth))
-}
-
 // The code font at the size where its x-height matches the body font's. The factor is measured on raw itself,
 // because Typst scales raw text by a built-in factor (0.8em) on top of any size set here. The x-height is that of the
 // outline of an x, not the font's metric, which can be wrong: for DejaVu Sans Mono, built into Typst, it is the cap
@@ -715,6 +834,9 @@
 #context {
     let x-height(it) = measure(text(top-edge: "bounds", bottom-edge: "baseline", it)).height
     show raw: set text(size: x-height[x] / x-height(raw("x")) * 1em)
+    // The table of contents. Its title is a level 1 heading in the language of the document, outside the outline and
+    // the bookmarks.
+    if letter == none and toc-depth != none { block(below: 2em, outline(depth: toc-depth)) }
     keep-with-next(body)
 }
 

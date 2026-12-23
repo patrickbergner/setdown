@@ -26,8 +26,12 @@ type profile struct {
 
 const ciiNamespace = "urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100"
 
-// xrechnungPrefix starts the guideline ID of every XRechnung version (2.x, 3.x), as the XRECHNUNG profile carries it.
-const xrechnungPrefix = "urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_"
+// xrechnungPrefix starts the guideline ID of an XRechnung from version 3 on, as the XRECHNUNG profile carries it, with
+// the version after it; xrechnung2Prefix starts that of the versions before.
+const (
+	xrechnungPrefix  = "urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_"
+	xrechnung2Prefix = "urn:cen.eu:en16931:2017#compliant#urn:xoev-de:kosit:standard:xrechnung_"
+)
 
 // profiles maps the guideline IDs (BT-24) of the supported profiles. MINIMUM and BASIC WL carry no full invoice, so
 // setdown leaves them out (see unsupportedProfiles).
@@ -46,8 +50,10 @@ func profileOf(id string) (profile, error) {
 	if p, ok := profiles[id]; ok {
 		return p, nil
 	}
-	if strings.HasPrefix(id, xrechnungPrefix) && len(id) > len(xrechnungPrefix) {
-		return profile{"XRECHNUNG", "xrechnung.xml"}, nil
+	for _, prefix := range []string{xrechnungPrefix, xrechnung2Prefix} {
+		if version, ok := strings.CutPrefix(id, prefix); ok && version != "" {
+			return profile{"XRECHNUNG", "xrechnung.xml"}, nil
+		}
 	}
 	if name, ok := unsupportedProfiles[id]; ok {
 		return profile{}, fmt.Errorf("the profile %s carries no full invoice; "+

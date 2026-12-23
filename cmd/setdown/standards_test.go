@@ -93,6 +93,30 @@ func TestPDFLevels(t *testing.T) {
 	}
 }
 
+// TestListTags checks that the tagged levels tag lists as lists, with a label and a body per item, and the paragraph
+// that leads into one as a paragraph.
+func TestListTags(t *testing.T) {
+	const doc = "---\ntitle: Lists\n---\n\nA lead-in:\n\n- one\n- two:\n  - nested\n\n1. first\n2. second\n\n" +
+		"- [x] done\n\n> - quoted\n"
+	for _, level := range []string{"a3b", "ua1"} {
+		work := sandbox(t)
+		in := filepath.Join(work, "lists.md")
+		if err := os.WriteFile(in, []byte(doc), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		if code, _ := run([]string{"--pdf-level", level, in}, &stdout, &stderr); code != 0 {
+			t.Fatalf("%s: exit %d\n%s", level, code, stderr.String())
+		}
+		content := pdfContent(t, filepath.Join(work, "lists.pdf"))
+		for tag, want := range map[string]int{"L": 5, "LI": 7, "Lbl": 7, "LBody": 7, "Span": 0} {
+			if n := len(regexp.MustCompile(`/S\s*/`+tag+`\b`).FindAll(content, -1)); n != want {
+				t.Errorf("%s: %d times /%s in the structure tree, want %d", level, n, tag, want)
+			}
+		}
+	}
+}
+
 // TestTitleHeading checks that the front matter's title is the document's level 1 heading, as PDF/UA-1 wants when
 // the document's own headings start at ##, and that it stays out of a table of contents. The outline has no title,
 // which would be a level 1 heading of its own.

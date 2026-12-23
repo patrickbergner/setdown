@@ -9,7 +9,7 @@ Headings get more space above them than below, so each one binds to the section 
 
 # A level 1 heading
 
-The front matter's title is not a heading; it stands above everything else. A level 1 heading, written with one `#`, is the largest within the text.
+The front matter's title stands above all of them and gets neither a number nor an entry in the table of contents. A level 1 heading, written with one `#`, is the largest within the text.
 
 ## A level 2 heading
 
@@ -53,7 +53,7 @@ The line breaks in a heading fall between words, and its lines are left-aligned.
 
 Two keys of the front matter ask for them:
 
-- `toc: true` puts a table of contents below the title, with the headings of levels 1 to 3 and their pages. A number instead of `true` sets how many levels it lists: `toc: 2` for two, `toc: 6` for all. Its title, "Contents", follows the document's language.
+- `toc: true` puts a table of contents below the title, with the headings of levels 1 to 3 and their pages. A number instead of `true` sets how many levels it lists, from the document's top level on: `toc: 2` for two, `toc: 6` for all. Its title, "Contents", follows the document's language.
 - `heading-numbering: 1.1` numbers the headings by a Typst numbering pattern, such as `1.`, `1.1`, `1.a` or `I.1`. The numbers count from the document's top level, so a document whose sections start at `##`, below a front matter title, counts them 1, 2, 3.
 
 A bold line used as a heading gets neither a number nor an entry. On the command line, `--toc`, `--toc=2`, `--no-toc` and `--heading-numbering 1.1` do the same.

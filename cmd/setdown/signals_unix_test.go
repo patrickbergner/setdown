@@ -40,7 +40,7 @@ func startLongRun(t *testing.T) (*exec.Cmd, *bytes.Buffer) {
 	}
 	t.Cleanup(func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
 	deadline := time.Now().Add(30 * time.Second)
-	for !hasChild(cmd.Process.Pid) {
+	for len(children(cmd.Process.Pid)) == 0 {
 		if time.Now().After(deadline) {
 			t.Fatalf("Typst did not start\n%s", stderr.String())
 		}
@@ -50,20 +50,28 @@ func startLongRun(t *testing.T) (*exec.Cmd, *bytes.Buffer) {
 	return cmd, &stderr
 }
 
-// hasChild reports whether a process has a child process.
-func hasChild(pid int) bool {
+// children returns the process IDs of a process's child processes.
+func children(pid int) []int {
+	var list []byte
 	if runtime.GOOS == "linux" {
 		// A task's children file lists only the children that thread forked, and Go starts Typst from whichever
 		// thread runs the goroutine, rarely the main one: so look at every thread's.
 		files, _ := filepath.Glob("/proc/" + strconv.Itoa(pid) + "/task/*/children")
 		for _, f := range files {
-			if data, err := os.ReadFile(f); err == nil && len(bytes.TrimSpace(data)) > 0 {
-				return true
+			if data, err := os.ReadFile(f); err == nil {
+				list = append(append(list, data...), ' ')
 			}
 		}
-		return false
+	} else {
+		list, _ = exec.Command("pgrep", "-P", strconv.Itoa(pid)).Output()
 	}
-	return exec.Command("pgrep", "-P", strconv.Itoa(pid)).Run() == nil
+	var pids []int
+	for _, field := range strings.Fields(string(list)) {
+		if child, err := strconv.Atoi(field); err == nil {
+			pids = append(pids, child)
+		}
+	}
+	return pids
 }
 
 // checkEndedBy waits for setdown and checks that it ended by sig, cleaned up and left no half-written PDF report.
@@ -111,11 +119,30 @@ func TestSIGINTToSetdownAloneIgnored(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(300 * time.Millisecond)
-	if !hasChild(cmd.Process.Pid) {
+	if len(children(cmd.Process.Pid)) == 0 {
 		t.Fatalf("Typst ended\n%s", stderr)
 	}
 	if err := cmd.Process.Signal(syscall.SIGHUP); err != nil {
 		t.Fatal(err)
 	}
 	checkEndedBy(t, cmd, stderr, syscall.SIGHUP)
+}
+
+// A Typst that the system kills, as when memory runs out, says nothing itself, so setdown does, and exits with the code
+// a shell gives such a process.
+func TestTypstKilled(t *testing.T) {
+	cmd, stderr := startLongRun(t)
+	for _, typst := range children(cmd.Process.Pid) {
+		if err := syscall.Kill(typst, syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := cmd.Wait()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 128+int(syscall.SIGKILL) {
+		t.Errorf("setdown: %v, want exit code %d\n%s", err, 128+int(syscall.SIGKILL), stderr)
+	}
+	if want := "setdown: Typst was ended by a signal: killed\n"; !strings.HasSuffix(stderr.String(), want) {
+		t.Errorf("stderr %q, want %q", stderr, want)
+	}
 }

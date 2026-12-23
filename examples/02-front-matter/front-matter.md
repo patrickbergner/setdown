@@ -23,13 +23,15 @@ A Markdown file can start with a block of YAML between two lines of three dashes
 |-------------|--------------|---------------------|-----------------|
 | `title`     | Front Matter |                     | none            |
 | `author`    | two names    |                     | none            |
-| `date`      | 2026-11-21   |                     | none            |
+| `date`      | 2000-01-01   |                     | none            |
 | `lang`      | `en-GB`      | `--lang`            | `en`            |
 | `font`      | `sans`       | `--sans`, `--serif` | `serif`         |
+| `mono-font` |              | `--mono-font`       | JetBrains Mono  |
 | `scale`     | `0.95`       | `--scale`           | `1`, or 11 pt   |
 | `paper`     | `a5`         | `--paper`           | `a4`            |
 | `landscape` |              | `--landscape`, `--portrait` | `false` |
 | `margin`    | `15mm`       | `--margin`          | `20mm`          |
+| `first-margin-top` |       | `--first-margin-top` | as `margin`    |
 | `highlight` | `true`       | `--highlight`       | `false`         |
 | `bullet`    | `•`          | `--bullet`          | `–`             |
 | `numbering` | `(1)`        | `--numbering`       | `1.`            |
